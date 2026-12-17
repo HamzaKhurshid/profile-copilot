@@ -1,0 +1,12 @@
+# Tested versions. "~=" allows newer compatible releases of the same major version.
+fastapi~=0.168
+uvicorn[standard]~=0.58
+pydantic~=2.14
+pydantic-settings~=2.16
+httpx~=0.29
+markdown-it-py~=4.4
+chromadb~=1.5
+sentence-transformers~=5.7
+transformers>=4.57,<5  # the nomic model code does not work with transformers 5 yet
+einops~=0.8
+numpy~=2.5

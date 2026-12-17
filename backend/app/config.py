@@ -1,0 +1,64 @@
+"""Configuration. Values come from environment variables or backend/.env; the owner's answers come from data/settings.json."""
+
+import json
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data"
+SETTINGS_FILE = DATA / "settings.json"  # the first-run answers
+PROFILE_FILE = DATA / "profile.json"  # everything fetched from GitHub; the frontend reads this too
+CHROMA_DIR = DATA / "chroma"
+PRONOUNS = {"he": "he/him", "she": "she/her", "they": "they/them"}
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore")
+
+    github_token: str = ""
+    github_api_url: str = "https://api.github.com"
+    max_repositories: int = 200
+    max_readme_bytes: int = 300_000
+
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "qwen3:8b"
+    ollama_temperature: float = 0.2
+    ollama_num_ctx: int = 8192
+    ollama_max_tokens: int = 350
+    ollama_timeout: float = 180.0
+
+    embedding_model: str = "nomic-ai/nomic-embed-text-v1.5"
+    embedding_batch_size: int = 16
+
+    chunk_target: int = 500
+    chunk_min: int = 300
+    chunk_max: int = 800
+    chunk_overlap: int = 40
+
+    top_k: int = 8
+    min_similarity: float = 0.35
+    context_tokens: int = 3500
+    history_turns: int = 6
+
+    app_host: str = "127.0.0.1"
+    app_port: int = 8000
+    cors_origins: str = "http://127.0.0.1:3000,http://localhost:3000"
+
+    @property
+    def cors_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+def load_owner() -> dict | None:
+    """The answers given in start.py: github_username, name, short_name, pronoun, linkedin."""
+    try:
+        return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
