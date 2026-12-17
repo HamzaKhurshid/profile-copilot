@@ -1,0 +1,27 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+
+# Generated or personal data (re-created by `python3 start.py`)
+backend/data/
+backend/.requirements.hash
+
+# Node
+node_modules/
+.next/
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/
+
+# Local tooling that is not part of the project
+aidlc/
+.impeccable/
+.claude/

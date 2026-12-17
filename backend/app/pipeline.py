@@ -1,0 +1,209 @@
+"""The refresh pipeline: fetch from GitHub, write data/profile.json, and keep ChromaDB in step.
+
+Incremental: a repository's languages and README are fetched only when it is new or changed since last time,
+and a chunk is embedded only when its text is new. Repositories that vanished (or became forks or archived)
+leave nothing behind."""
+
+import logging
+from collections.abc import Callable
+
+from app.config import Settings, load_owner
+from app.embeddings import Embedder, EmbeddingError
+from app.github.client import GitHubClient, GitHubError
+from app.github.fetch import (
+    Readme,
+    fetch_languages,
+    fetch_profile,
+    fetch_profile_readme,
+    fetch_readme,
+    fetch_repositories,
+)
+from app.knowledge.chunker import Chunk, ChunkConfig, chunk_ids, chunk_markdown, chunk_plain
+from app.knowledge.documents import percentages, profile_summary, repository_summary
+from app.knowledge.extractor import from_metadata, from_readme
+from app.knowledge.markdown import parse_markdown
+from app.knowledge.store import now_iso, read_profile, write_profile
+from app.knowledge.technologies import technologies_in
+from app.vectors import VectorStore
+
+log = logging.getLogger(__name__)
+Progress = Callable[[str], None]
+
+
+class Refresher:
+    def __init__(self, settings: Settings, client: GitHubClient, embedder: Embedder, store: VectorStore, progress: Progress = print):
+        self.settings, self.client, self.embedder, self.store, self.say = settings, client, embedder, store, progress
+        self.cfg = ChunkConfig(settings.chunk_target, settings.chunk_min, settings.chunk_max, settings.chunk_overlap)
+        self.stats = {"repositories_unchanged": 0, "repositories_refreshed": 0, "repositories_failed": 0, "repositories_removed": 0,
+                      "chunks_embedded": 0, "chunks_removed": 0}  # fmt: skip
+
+    # ---------- chunk storage ----------
+
+    def _index(self, key: str, chunks: list[Chunk], base_meta: dict) -> None:
+        """Make the stored chunks of one document equal `chunks`, embedding only the ones that are new."""
+        ids = chunk_ids(key, chunks)
+        existing = self.store.ids_for_documents(key)
+        new = [i for i, cid in enumerate(ids) if cid not in existing]
+        vectors = self.embedder.embed_documents([chunks[i].text for i in new])  # embed first: a failure changes nothing
+        if new:
+            self.store.add(
+                [ids[i] for i in new], vectors, [chunks[i].text for i in new],
+                [{**base_meta, "document": key, "section": chunks[i].section[:200], "technologies": ",".join(technologies_in(chunks[i].text))} for i in new],
+            )  # fmt: skip
+        stale = sorted(existing - set(ids))
+        if stale:
+            self.store.delete_ids(stale)
+        self.stats["chunks_embedded"] += len(new)
+        self.stats["chunks_removed"] += len(stale)
+
+    # ---------- one repository ----------
+
+    @staticmethod
+    def _changed(old: dict | None, repo) -> bool:
+        if old is None or old.get("error") or old.get("indexed_pushed_at") != repo.pushed_at:
+            return True
+        return (old["description"], old["topics"], old["stars"], old["forks"], old["primary_language"]) != (repo.description, repo.topics, repo.stars, repo.forks, repo.primary_language)
+
+    def _repo_entry(self, repo, owner_name: str) -> dict:
+        languages = fetch_languages(self.client, repo.owner, repo.name)
+        readme = fetch_readme(self.client, repo.owner, repo.name, self.settings.max_readme_bytes)
+        entry = {
+            "id": repo.id, "name": repo.name, "description": repo.description, "url": repo.url, "homepage": repo.homepage,
+            "primary_language": repo.primary_language, "stars": repo.stars, "forks": repo.forks, "topics": repo.topics,
+            "created_at": repo.created_at, "pushed_at": repo.pushed_at, "languages": percentages(languages),
+            "has_readme": readme is not None, "readme_url": readme.url if readme else None,
+            "readme_truncated": bool(readme and readme.truncated), "error": None,
+        }  # fmt: skip
+        parsed = parse_markdown(readme.text) if readme else None
+        readme_evidence = from_readme(parsed) if parsed else []
+        entry["evidence"] = readme_evidence + from_metadata(repo.description, repo.topics, entry["languages"])
+        meta = {"repo_id": repo.id, "repo": repo.name, "url": repo.url, "doc_type": "repository_summary"}
+        summary = repository_summary(entry, owner_name, parsed, readme_evidence)
+        self._index(f"repo:{repo.id}:summary", chunk_plain(summary, repo.name, repo.description, "Repository summary", self.cfg), meta)
+        readme_key = f"repo:{repo.id}:readme"
+        if readme and parsed:
+            self._index(readme_key, chunk_markdown(parsed, repo.name, repo.description, readme.path, self.cfg), {**meta, "doc_type": "repository_readme", "url": readme.url or repo.url})
+        else:
+            self._index(readme_key, [], meta)  # a README that disappeared leaves no chunks
+        entry["indexed_pushed_at"] = repo.pushed_at
+        return entry
+
+    # ---------- the whole refresh ----------
+
+    def run(self, force: bool = False) -> dict:
+        owner = load_owner()
+        if not owner or not owner.get("github_username"):
+            raise GitHubError("No owner is configured yet. Run: python3 start.py")
+        username, owner_name = owner["github_username"], owner.get("short_name") or owner["github_username"]
+        previous = read_profile() or {}
+
+        if previous and previous.get("owner", {}).get("github_username", "").lower() != username.lower():
+            self.say(f"The owner changed to {username}: starting from an empty knowledge base.")
+            self.store.reset()
+            previous, force = {}, True
+        old_print = (previous.get("embedding") or {}).get("fingerprint")
+        if self.store.count() and old_print and old_print != self.embedder.fingerprint:
+            self.say("The embedding model changed since the index was built: rebuilding everything.")
+            self.store.reset()
+            force = True
+        if previous and self.store.count() == 0:
+            force = True  # the vector folder was lost: rebuild it from GitHub
+
+        self.say(f"Fetching the GitHub profile of {username}...")
+        github = fetch_profile(self.client, username)
+        self.say("Listing repositories...")
+        repos, skipped = fetch_repositories(self.client, username, self.settings.max_repositories)
+        self.say(f"{len(repos)} own repositories ({skipped} forks/archived skipped).")
+        old_entries = {r["id"]: r for r in previous.get("repositories", [])}
+
+        entries = []
+        for position, repo in enumerate(repos, start=1):
+            old = old_entries.get(repo.id)
+            if not force and not self._changed(old, repo):
+                entries.append(old)
+                self.stats["repositories_unchanged"] += 1
+                continue
+            self.say(f"[{position}/{len(repos)}] {repo.name}")
+            try:
+                entries.append(self._repo_entry(repo, owner_name))
+                self.stats["repositories_refreshed"] += 1
+            except (GitHubError, EmbeddingError):
+                # these affect every repository: stop instead of recording the same failure 12 times, but keep
+                # what is done so the next run resumes where this one stopped
+                done = {e["id"] for e in entries}
+                self._save_partial(owner, github, entries + [o for i, o in old_entries.items() if i not in done], skipped)
+                raise
+            except Exception as error:  # noqa: BLE001 - one broken repository must not stop the rest
+                log.exception("Repository %s failed", repo.name)
+                self.stats["repositories_failed"] += 1
+                failed = old or {"id": repo.id, "name": repo.name, "description": repo.description, "url": repo.url, "homepage": repo.homepage,
+                                 "primary_language": repo.primary_language, "stars": repo.stars, "forks": repo.forks, "topics": repo.topics,
+                                 "created_at": repo.created_at, "pushed_at": repo.pushed_at, "languages": {}, "has_readme": False,
+                                 "readme_url": None, "readme_truncated": False, "evidence": []}  # fmt: skip
+                entries.append({**failed, "error": f"{type(error).__name__}: {error}"[:300]})
+
+        present = {r.id for r in repos}
+        # Based on what is really stored, not on the last profile.json, so nothing can be left behind.
+        for gone in (self.store.repo_ids() | set(old_entries)) - present - {-1}:
+            self.store.delete_repository(gone)
+            self.stats["repositories_removed"] += 1
+
+        profile_readme = self._profile_readme(username, github, previous, force)
+        data = self._assemble(owner, github, entries, skipped, profile_readme)
+        summary = profile_summary(owner | {"short_name": owner_name}, data["github"], data["stats"])
+        self._index("profile:summary", chunk_plain(summary, None, None, "GitHub profile summary", self.cfg), {"repo_id": -1, "repo": "", "url": github.url, "doc_type": "profile_summary"})
+        if profile_readme:
+            parsed = parse_markdown(profile_readme["text"])
+            self._index("profile:readme", chunk_markdown(parsed, None, None, "Profile README", self.cfg), {"repo_id": -1, "repo": "", "url": profile_readme["url"], "doc_type": "profile_readme"})
+        else:
+            self._index("profile:readme", [], {"repo_id": -1})
+        profile_readme_out = {"present": bool(profile_readme), "url": profile_readme["url"] if profile_readme else None}
+        data["profile_readme"] = profile_readme_out | ({"sha": profile_readme["sha"]} if profile_readme else {})
+        data["embedding"] = {"fingerprint": self.embedder.fingerprint}
+        data["last_refreshed_at"] = now_iso()
+        write_profile(data)  # a complete refresh: no "partial" flag
+        return self.stats
+
+    def _save_partial(self, owner: dict, github, entries: list[dict], skipped: int) -> None:
+        data = self._assemble(owner, github, entries, skipped, None)
+        data["profile_readme"] = {"present": False, "url": None}
+        data["embedding"] = {"fingerprint": self.embedder.fingerprint}
+        data["partial"] = True
+        data["last_refreshed_at"] = now_iso()
+        write_profile(data)
+
+    def _profile_readme(self, username: str, github, previous: dict, force: bool) -> dict | None:
+        readme: Readme | None = fetch_profile_readme(self.client, username, self.settings.max_readme_bytes)
+        return {"text": readme.text, "sha": readme.sha, "url": readme.url} if readme else None
+
+    @staticmethod
+    def _assemble(owner: dict, github, entries: list[dict], skipped: int, profile_readme: dict | None) -> dict:
+        language_weight: dict[str, float] = {}
+        for entry in entries:
+            for language, pct in entry["languages"].items():
+                language_weight[language] = language_weight.get(language, 0) + pct
+        total = sum(language_weight.values()) or 1
+        top_languages = [f"{k} ({100 * v / total:.0f}%)" for k, v in sorted(language_weight.items(), key=lambda kv: -kv[1])[:5]]
+        starred = sorted((e for e in entries if e["stars"]), key=lambda e: -e["stars"])[:5]
+        skills: dict[str, dict] = {}
+        rank = {"mentioned": 1, "declared": 2, "described_as_used": 3}
+        for entry in entries:
+            for item in entry.get("evidence", []):
+                skill = skills.setdefault(item["skill"], {"name": item["skill"], "category": item["category"], "level": "mentioned", "repositories": []})
+                if rank[item["level"]] > rank[skill["level"]]:
+                    skill["level"] = item["level"]
+                if entry["name"] not in skill["repositories"]:
+                    skill["repositories"].append(entry["name"])
+        return {
+            "owner": {"name": owner.get("name"), "short_name": owner.get("short_name"), "pronoun": owner.get("pronoun"),
+                      "github_username": owner["github_username"], "linkedin": owner.get("linkedin")},
+            "github": {"username": github.username, "name": github.name, "bio": github.bio, "company": github.company,
+                       "location": github.location, "website": github.website, "avatar_url": github.avatar_url, "url": github.url,
+                       "followers": github.followers, "following": github.following, "created_at": github.created_at,
+                       "organizations": github.organizations},
+            "stats": {"repositories": len(entries), "skipped_forks_or_archived": skipped, "top_languages": top_languages,
+                      "top_repositories": [f"{e['name']} ({e['stars']} stars)" for e in starred],
+                      "total_stars": sum(e["stars"] for e in entries)},
+            "repositories": entries,
+            "skills": sorted(skills.values(), key=lambda s: (-rank[s["level"]], -len(s["repositories"]), s["name"])),
+        }  # fmt: skip
