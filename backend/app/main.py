@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.chat import ChatService, NotReady
-from app.config import PROFILE_FILE, get_settings
+from app.config import get_settings
 from app.embeddings import Embedder
 from app.knowledge.store import read_profile
 from app.llm import LLMUnavailable, OllamaLLM
@@ -34,8 +34,16 @@ class ChatRequest(BaseModel):
     history: list[Turn] = []  # the browser keeps the conversation and sends it back
 
 
+UNAVAILABLE = "The assistant is unavailable right now."  # the only thing a visitor is ever told about a failure
+
+
 def error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
+
+
+def public_sources(sources: list[dict]) -> list[dict]:
+    """Only what a visitor needs to open a repository. Internal labels (document type, section, query type) stay inside."""
+    return [{"name": s.get("repository") or "GitHub profile", "url": s.get("url")} for s in sources]
 
 
 @asynccontextmanager
@@ -46,27 +54,31 @@ async def lifespan(app: FastAPI):
     store = VectorStore()
     app.state.embedder, app.state.llm, app.state.store = embedder, llm, store
     app.state.chat = ChatService(settings, Retriever(settings, embedder, store, llm), llm)
-    threading.Thread(target=lambda: embedder.dimension, daemon=True).start()  # load the model while the server starts
+    threading.Thread(target=lambda: embedder.dimension, daemon=True).start()  # load the embedding model while the server starts
+    threading.Thread(target=llm.warm_up, daemon=True).start()  # and the language model, so the first visitor does not wait
     yield
 
 
-app = FastAPI(title="Personal AI Portfolio Assistant", version="1.0.0", lifespan=lifespan)
+_docs = get_settings().enable_docs
+app = FastAPI(title="Personal AI Portfolio Assistant", version="1.0.0", lifespan=lifespan,
+              docs_url="/docs" if _docs else None, redoc_url="/redoc" if _docs else None, openapi_url="/openapi.json" if _docs else None)  # fmt: skip
 app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_list, allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 
 
 @app.exception_handler(RequestValidationError)
 async def invalid(_: Request, exc: RequestValidationError):
-    return error(422, "invalid_request", "; ".join(f"{'.'.join(map(str, e['loc'][1:]))}: {e['msg']}" for e in exc.errors()))
+    log.info("Rejected request: %s", "; ".join(f"{'.'.join(map(str, e['loc'][1:]))}: {e['msg']}" for e in exc.errors()))
+    return error(422, "invalid_request", "That message could not be read. Keep it between 1 and 2,000 characters.")
 
 
 @app.post("/api/v1/chat")
 def chat(body: ChatRequest, request: Request):
     try:
-        return request.app.state.chat.answer(body.message, [t.model_dump() for t in body.history])
-    except NotReady as e:
-        return error(503, "not_ready", str(e))
-    except LLMUnavailable as e:
-        return error(503, "llm_unavailable", str(e))
+        result = request.app.state.chat.answer(body.message, [t.model_dump() for t in body.history])
+    except (NotReady, LLMUnavailable) as e:
+        log.warning("Chat unavailable: %s", e)  # the reason is for the operator's log, not for the visitor
+        return error(503, "unavailable", UNAVAILABLE)
+    return {"answer": result["answer"], "sources": public_sources(result["sources"])}
 
 
 @app.post("/api/v1/chat/stream")
@@ -77,11 +89,12 @@ def chat_stream(body: ChatRequest, request: Request):
     def events():
         try:
             for name, data in service.stream(body.message, history):
+                if name == "sources":
+                    data = {"sources": public_sources(data["sources"])}
                 yield f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-        except NotReady as e:
-            yield f"event: error\ndata: {json.dumps({'code': 'not_ready', 'message': str(e)})}\n\n"
-        except LLMUnavailable as e:
-            yield f"event: error\ndata: {json.dumps({'code': 'llm_unavailable', 'message': str(e)})}\n\n"
+        except (NotReady, LLMUnavailable) as e:
+            log.warning("Chat unavailable: %s", e)
+            yield f"event: error\ndata: {json.dumps({'code': 'unavailable', 'message': UNAVAILABLE})}\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -94,14 +107,17 @@ def profile():
 
 @app.get("/api/v1/health")
 def health(request: Request):
+    """Only ok or degraded. What exactly is wrong (models, index, files) goes to the log, never to the caller."""
     profile = read_profile()
     llm = request.app.state.llm.health()
     store = request.app.state.store
-    checks = {
-        "profile": {"status": "ok" if profile else "missing", "file": PROFILE_FILE.name, "last_refreshed_at": (profile or {}).get("last_refreshed_at")},
-        "vector_store": {"status": "ok" if store.count() else "empty", "chunks": store.count()},
-        "embeddings": {"status": "ok", "model": get_settings().embedding_model},
-        "llm": llm,
-    }
-    ready = checks["profile"]["status"] == "ok" and checks["vector_store"]["status"] == "ok" and llm["status"] == "ok"
-    return {"status": "ok" if ready else "degraded", "checks": checks}
+    problems = []
+    if not profile:
+        problems.append("profile.json is missing")
+    if not store.count():
+        problems.append("the vector index is empty")
+    if llm["status"] != "ok":
+        problems.append(f"language model: {llm.get('detail') or llm['status']}")
+    if problems:
+        log.warning("Health check degraded: %s", "; ".join(problems))
+    return {"status": "degraded" if problems else "ok"}

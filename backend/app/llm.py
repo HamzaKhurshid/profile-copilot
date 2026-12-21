@@ -21,6 +21,7 @@ class OllamaLLM:
         s = self.settings
         return {
             "model": s.ollama_model, "messages": messages, "stream": stream, "think": False,  # thinking mode off: faster, cleaner answers
+            "keep_alive": s.ollama_keep_alive,  # stay loaded between visitors, so the next question does not wait for the model to load
             "options": {"temperature": s.ollama_temperature, "num_ctx": s.ollama_num_ctx, "num_predict": max_tokens or s.ollama_max_tokens},
         }  # fmt: skip
 
@@ -46,6 +47,13 @@ class OllamaLLM:
                         return
         except (httpx.HTTPError, ValueError) as error:
             raise LLMUnavailable(f"Ollama stopped answering ({type(error).__name__}).") from error
+
+    def warm_up(self) -> None:
+        """Load the model into memory now (same settings as real calls, so Ollama does not reload it). Never raises."""
+        try:
+            self.chat([{"role": "user", "content": "hi"}], max_tokens=1)
+        except LLMUnavailable:
+            pass  # Ollama is not up yet: the first real question will load the model
 
     def health(self) -> dict:
         try:

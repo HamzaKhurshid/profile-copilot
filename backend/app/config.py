@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     ollama_num_ctx: int = 8192
     ollama_max_tokens: int = 350
     ollama_timeout: float = 180.0
+    ollama_keep_alive: str = "30m"  # how long Ollama keeps the model in memory after a call (its default is 5m)
 
     embedding_model: str = "nomic-ai/nomic-embed-text-v1.5"
     embedding_batch_size: int = 16
@@ -42,9 +43,17 @@ class Settings(BaseSettings):
     context_tokens: int = 3500
     history_turns: int = 6
 
+    # Repositories the assistant must know nothing about (this project itself, by default). Comma-separated names.
+    exclude_repositories: str = "profile-copilot"
+    enable_docs: bool = False  # /docs and /openapi.json describe the whole API: off unless asked for (ENABLE_DOCS=true)
+
     app_host: str = "127.0.0.1"
     app_port: int = 8000
     cors_origins: str = "http://127.0.0.1:3000,http://localhost:3000"
+
+    @property
+    def excluded_repositories(self) -> frozenset[str]:
+        return frozenset(n.strip().lower() for n in self.exclude_repositories.split(",") if n.strip())
 
     @property
     def cors_list(self) -> list[str]:

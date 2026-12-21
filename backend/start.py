@@ -3,7 +3,7 @@
 `python3 start.py` in the repository root starts both.
 
     python3 start.py              first run: asks a few questions, installs, fetches GitHub, then starts the API
-    python3 start.py --prod       start the API the way a server should (proxy headers, no server banner)
+    python3 start.py --prod       start the API the way a server should (proxy headers)
     python3 start.py --build-only fetch and index GitHub again (changed repositories only), start nothing
     python3 start.py --prepare    do everything up to starting the API (what the root start.py uses), start nothing
     python3 start.py --serve      only start the API; fails with a clear message if it was never set up
@@ -141,9 +141,9 @@ def prepare(args: argparse.Namespace) -> int:
 def api_command(prod: bool) -> tuple[list[str], dict, str]:
     env = merged_env()
     host, port = env.get("APP_HOST", "127.0.0.1"), env.get("APP_PORT", "8000")
-    command = [str(VENV_PY), "-m", "uvicorn", "app.main:app", "--host", host, "--port", port]
+    command = [str(VENV_PY), "-m", "uvicorn", "app.main:app", "--host", host, "--port", port, "--no-server-header"]
     if prod:
-        command += ["--proxy-headers", "--no-server-header", "--log-level", "info"]
+        command += ["--proxy-headers", "--log-level", "info"]
     return command, env, f"http://{host}:{port}/api/v1"
 
 

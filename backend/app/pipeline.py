@@ -24,6 +24,7 @@ from app.knowledge.extractor import from_metadata, from_readme
 from app.knowledge.markdown import parse_markdown
 from app.knowledge.store import now_iso, read_profile, write_profile
 from app.knowledge.technologies import technologies_in
+from app.safety import redact
 from app.vectors import VectorStore
 
 log = logging.getLogger(__name__)
@@ -62,13 +63,15 @@ class Refresher:
     def _changed(old: dict | None, repo) -> bool:
         if old is None or old.get("error") or old.get("indexed_pushed_at") != repo.pushed_at:
             return True
-        return (old["description"], old["topics"], old["stars"], old["forks"], old["primary_language"]) != (repo.description, repo.topics, repo.stars, repo.forks, repo.primary_language)
+        return (old["description"], old["topics"], old["stars"], old["forks"], old["primary_language"]) != (redact(repo.description or "") or None, repo.topics, repo.stars, repo.forks, repo.primary_language)
 
     def _repo_entry(self, repo, owner_name: str) -> dict:
         languages = fetch_languages(self.client, repo.owner, repo.name)
         readme = fetch_readme(self.client, repo.owner, repo.name, self.settings.max_readme_bytes)
+        if readme:
+            readme.text = redact(readme.text)  # secrets and private contact details never enter the index
         entry = {
-            "id": repo.id, "name": repo.name, "description": repo.description, "url": repo.url, "homepage": repo.homepage,
+            "id": repo.id, "name": repo.name, "description": redact(repo.description or "") or None, "url": repo.url, "homepage": repo.homepage,
             "primary_language": repo.primary_language, "stars": repo.stars, "forks": repo.forks, "topics": repo.topics,
             "created_at": repo.created_at, "pushed_at": repo.pushed_at, "languages": percentages(languages),
             "has_readme": readme is not None, "readme_url": readme.url if readme else None,
@@ -79,10 +82,10 @@ class Refresher:
         entry["evidence"] = readme_evidence + from_metadata(repo.description, repo.topics, entry["languages"])
         meta = {"repo_id": repo.id, "repo": repo.name, "url": repo.url, "doc_type": "repository_summary"}
         summary = repository_summary(entry, owner_name, parsed, readme_evidence)
-        self._index(f"repo:{repo.id}:summary", chunk_plain(summary, repo.name, repo.description, "Repository summary", self.cfg), meta)
+        self._index(f"repo:{repo.id}:summary", chunk_plain(summary, repo.name, entry["description"], "Repository summary", self.cfg), meta)
         readme_key = f"repo:{repo.id}:readme"
         if readme and parsed:
-            self._index(readme_key, chunk_markdown(parsed, repo.name, repo.description, readme.path, self.cfg), {**meta, "doc_type": "repository_readme", "url": readme.url or repo.url})
+            self._index(readme_key, chunk_markdown(parsed, repo.name, entry["description"], readme.path, self.cfg), {**meta, "doc_type": "repository_readme", "url": readme.url or repo.url})
         else:
             self._index(readme_key, [], meta)  # a README that disappeared leaves no chunks
         entry["indexed_pushed_at"] = repo.pushed_at
@@ -113,6 +116,8 @@ class Refresher:
         github = fetch_profile(self.client, username)
         self.say("Listing repositories...")
         repos, skipped = fetch_repositories(self.client, username, self.settings.max_repositories)
+        excluded = self.settings.excluded_repositories
+        repos = [r for r in repos if r.name.lower() not in excluded]  # this project itself, by default: it must know nothing about itself
         self.say(f"{len(repos)} own repositories ({skipped} forks/archived skipped).")
         old_entries = {r["id"]: r for r in previous.get("repositories", [])}
 
@@ -136,7 +141,7 @@ class Refresher:
             except Exception as error:  # noqa: BLE001 - one broken repository must not stop the rest
                 log.exception("Repository %s failed", repo.name)
                 self.stats["repositories_failed"] += 1
-                failed = old or {"id": repo.id, "name": repo.name, "description": repo.description, "url": repo.url, "homepage": repo.homepage,
+                failed = old or {"id": repo.id, "name": repo.name, "description": redact(repo.description or "") or None, "url": repo.url, "homepage": repo.homepage,
                                  "primary_language": repo.primary_language, "stars": repo.stars, "forks": repo.forks, "topics": repo.topics,
                                  "created_at": repo.created_at, "pushed_at": repo.pushed_at, "languages": {}, "has_readme": False,
                                  "readme_url": None, "readme_truncated": False, "evidence": []}  # fmt: skip
@@ -148,6 +153,7 @@ class Refresher:
             self.store.delete_repository(gone)
             self.stats["repositories_removed"] += 1
 
+        github.bio = redact(github.bio or "") or None
         profile_readme = self._profile_readme(username, github, previous, force)
         data = self._assemble(owner, github, entries, skipped, profile_readme)
         summary = profile_summary(owner | {"short_name": owner_name}, data["github"], data["stats"])
@@ -174,7 +180,7 @@ class Refresher:
 
     def _profile_readme(self, username: str, github, previous: dict, force: bool) -> dict | None:
         readme: Readme | None = fetch_profile_readme(self.client, username, self.settings.max_readme_bytes)
-        return {"text": readme.text, "sha": readme.sha, "url": readme.url} if readme else None
+        return {"text": redact(readme.text), "sha": readme.sha, "url": readme.url} if readme else None
 
     @staticmethod
     def _assemble(owner: dict, github, entries: list[dict], skipped: int, profile_readme: dict | None) -> dict:

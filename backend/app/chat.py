@@ -2,18 +2,26 @@
 
 import re
 from collections.abc import Iterator
+from functools import lru_cache
 from pathlib import Path
 
 from app.config import PRONOUNS, Settings
 from app.knowledge.store import read_profile
 from app.llm import LLMUnavailable, OllamaLLM
 from app.retrieval import Retrieved, Retriever
+from app.safety import PromptLeakGuard, StreamGuard, hide_excluded, redact
 
 PROMPT = (Path(__file__).parent / "prompts" / "assistant.txt").read_text(encoding="utf-8")
 DOC_LABELS = {"repository_readme": "README of", "repository_summary": "summary of", "profile_readme": "GitHub profile README", "profile_summary": "GitHub profile summary"}
 
 
-NO_MODEL = {"off_topic", "highlights", "unknown", "unknown_technology"}  # answered with fixed text, never by the model
+@lru_cache(maxsize=8)
+def leak_guard(system: str) -> PromptLeakGuard:
+    """Watches answers for pieces of the system prompt, in its template form and as filled in for this owner."""
+    return PromptLeakGuard([PROMPT, system])
+
+
+NO_MODEL = {"off_topic", "highlights", "unknown", "unknown_technology", "location"}  # answered with fixed text, never by the model
 
 
 class NotReady(Exception):
@@ -84,6 +92,9 @@ class ChatService:
             return self._off_topic(profile)
         if kind == "highlights":
             return self._highlights(profile)
+        if kind == "location":
+            name = profile["owner"].get("short_name") or profile["owner"]["github_username"]
+            return f"According to {name}'s GitHub profile, {name} is based in {retrieved.facts}."
         if kind == "unknown_technology":
             return self._unknown_technology(profile, retrieved.facts)
         return self._no_evidence(profile)  # "unknown" and anything without evidence: send them to the owner
@@ -94,6 +105,7 @@ class ChatService:
         profile = read_profile()
         if not profile or self.retriever.store.count() == 0:
             raise NotReady("The knowledge base is empty. Run `python3 start.py` to fetch the GitHub data.")
+        profile = hide_excluded(profile, self.settings.excluded_repositories)
         history = [m for m in history if m.get("role") in ("user", "assistant")][-self.settings.history_turns * 2 :]
         retrieved = self.retriever.retrieve(question, profile, history)
         chunks = self.retriever.select(retrieved)
@@ -118,22 +130,32 @@ class ChatService:
     def answer(self, question: str, history: list[dict]) -> dict:
         profile, retrieved, chunks, messages = self.prepare(question, history)
         if messages is None:
-            return {"answer": self._reply_without_model(retrieved, profile), "sources": [], "query_type": retrieved.query_type}
+            return {"answer": redact(self._reply_without_model(retrieved, profile)), "sources": [], "query_type": retrieved.query_type}
         try:
             text = self.llm.chat(messages)
         except LLMUnavailable:
             if not retrieved.facts:
                 raise
             text = retrieved.facts  # Ollama is down: the exact facts are still a correct answer
-        return {"answer": text, "sources": self.sources(chunks), "query_type": retrieved.query_type}
+        if leak_guard(messages[0]["content"]).leaks(text):
+            return {"answer": self._off_topic(profile), "sources": [], "query_type": "off_topic"}  # it started reciting its instructions
+        return {"answer": redact(text), "sources": self.sources(chunks), "query_type": retrieved.query_type}
 
     def stream(self, question: str, history: list[dict]) -> Iterator[tuple[str, dict]]:
         profile, retrieved, chunks, messages = self.prepare(question, history)
         yield "sources", {"sources": self.sources(chunks), "query_type": retrieved.query_type}
         if messages is None:
-            yield "token", {"text": self._reply_without_model(retrieved, profile)}
+            yield "token", {"text": redact(self._reply_without_model(retrieved, profile))}
             yield "done", {}
             return
+        guard = StreamGuard(leak_guard(messages[0]["content"]))
         for token in self.llm.stream(messages):
-            yield "token", {"text": token}
+            if safe := guard.feed(token):
+                yield "token", {"text": safe}
+            if guard.blocked:
+                break
+        if guard.blocked:
+            yield "token", {"text": self._off_topic(profile)}  # it started reciting its instructions: end with the standard reply
+        elif tail := guard.finish():
+            yield "token", {"text": tail}
         yield "done", {}

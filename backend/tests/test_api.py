@@ -26,47 +26,61 @@ def test_chat_answers(client):
     assert reply.status_code == 200 and reply.json()["answer"] == "echo: What has he built?"
 
 
+def test_chat_shows_only_the_answer_and_plain_links(client):
+    body = client.post("/api/v1/chat", json={"message": "hi"}).json()
+    assert set(body) == {"answer", "sources"}  # no query_type
+    assert body["sources"] == [{"name": "Alpha", "url": "https://github.com/steve/Alpha"}]  # no document type or section
+
+
 def test_chat_rejects_an_empty_message_with_a_clean_error(client):
     reply = client.post("/api/v1/chat", json={"message": ""})
     assert reply.status_code == 422
-    assert reply.json()["error"]["code"] == "invalid_request"
+    body = reply.json()["error"]
+    assert body["code"] == "invalid_request" and "String should" not in body["message"]  # no validation-library wording
 
 
 def test_chat_rejects_an_oversized_message(client):
     assert client.post("/api/v1/chat", json={"message": "x" * 2001}).status_code == 422
 
 
-def test_chat_reports_the_model_being_down_as_503(client):
-    main.app.state.chat.error = LLMUnavailable("Ollama is not running")
-    reply = client.post("/api/v1/chat", json={"message": "hi"})
-    assert reply.status_code == 503 and reply.json()["error"]["code"] == "llm_unavailable"
-
-
-def test_chat_reports_missing_data_as_503(client):
-    main.app.state.chat.error = NotReady("run start.py first")
-    reply = client.post("/api/v1/chat", json={"message": "hi"})
-    assert reply.status_code == 503 and reply.json()["error"]["code"] == "not_ready"
+def test_a_failure_is_the_same_vague_503_whatever_the_cause(client):
+    for cause in (LLMUnavailable("Ollama could not answer. Is it running with `qwen3:8b` pulled?"), NotReady("run python3 start.py")):
+        main.app.state.chat.error = cause
+        reply = client.post("/api/v1/chat", json={"message": "hi"})
+        assert reply.status_code == 503
+        assert reply.json() == {"error": {"code": "unavailable", "message": "The assistant is unavailable right now."}}
+        assert "qwen" not in reply.text.lower() and "ollama" not in reply.text.lower() and "start.py" not in reply.text
 
 
 def test_stream_sends_server_sent_events(client):
     reply = client.post("/api/v1/chat/stream", json={"message": "hi"})
     assert reply.headers["content-type"].startswith("text/event-stream")
     assert "event: sources" in reply.text and 'data: {"text": "hi"}' in reply.text and "event: done" in reply.text
+    assert "query_type" not in reply.text and "profile_summary" not in reply.text and "section" not in reply.text
+    assert '"name": "GitHub profile"' in reply.text  # a source without a repository is named for the visitor
 
 
-def test_stream_turns_a_model_failure_into_an_error_event(client):
-    main.app.state.chat.error = LLMUnavailable("down")
-    assert "event: error" in client.post("/api/v1/chat/stream", json={"message": "hi"}).text
+def test_stream_turns_a_model_failure_into_a_vague_error_event(client):
+    main.app.state.chat.error = LLMUnavailable("Ollama could not answer (ConnectError). qwen3:8b")
+    text = client.post("/api/v1/chat/stream", json={"message": "hi"}).text
+    assert "event: error" in text and "The assistant is unavailable right now." in text
+    assert "qwen" not in text.lower() and "ollama" not in text.lower()
 
 
-def test_health_is_ok_when_everything_is_ready(client):
-    body = client.get("/api/v1/health").json()
-    assert body["status"] == "ok" and body["checks"]["vector_store"]["chunks"] == 3
+def test_health_says_only_ok_or_degraded(client):
+    assert client.get("/api/v1/health").json() == {"status": "ok"}
 
 
-def test_health_is_degraded_with_an_empty_index(client):
+def test_health_is_degraded_with_an_empty_index_and_does_not_say_why(client):
     main.app.state.store.chunks = 0
-    assert client.get("/api/v1/health").json()["status"] == "degraded"
+    reply = client.get("/api/v1/health")
+    assert reply.json() == {"status": "degraded"}
+    assert "chunk" not in reply.text and "model" not in reply.text
+
+
+def test_the_api_description_pages_are_not_served(client):
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404
 
 
 def test_a_foreign_origin_gets_no_cors_permission(client):

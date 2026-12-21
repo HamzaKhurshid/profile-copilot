@@ -7,6 +7,7 @@ from app.config import Settings
 from app.embeddings import Embedder
 from app.knowledge.markdown import count_tokens
 from app.knowledge.technologies import find_technology, technologies_in_question
+from app.safety import asks_about_assistant, mentions_excluded
 from app.vectors import VectorStore
 
 TYPES = ("profile", "statistics", "repository", "project_discovery", "technology_skills", "general", "off_topic")
@@ -40,6 +41,11 @@ PERSONAL = re.compile(
 # General-knowledge questions that never mention the developer: "explain how decorators work", "how do I centre a div".
 KNOWLEDGE_QUESTION = re.compile(r"^\s*(please\s+)?(explain|how (do|can|should|would|to|does|is|are)|what('s| is| are) (a|an|the (difference|meaning|purpose))|teach me|define|difference between|why (do|does|is|are) )\b", re.I)
 ABOUT_DEVELOPER = re.compile(r"\b(he|his|him|she|her|hers|they|their|them|the developer|this developer)\b", re.I)
+# Where the developer is from or lives. Only counts when the question is about the developer (see ABOUT_DEVELOPER):
+# "the capital city of France" is not a question about them.
+LOCATION = re.compile(r"\bwhere\b.{0,40}\b(from|located|live[sd]?|living|based|born|grew up)\b|\b(location|located|hometown|city|country)\b", re.I)
+# Plain sums ("what is 2 + 2", "12*7?"): refused without calling the model.
+ARITHMETIC = re.compile(r"^\s*(what('s| is)|calculate|compute|solve)?\s*[-+]?\d[\d\s.,]*([-+*/x\u00d7\u00f7^%]\s*[-+]?\d[\d\s.,]*)+\s*[=?]*\s*$", re.I)
 # Words that only make sense as a follow-up to the previous answer ("what about the first one?", "and its stack?").
 FOLLOW_UP = re.compile(r"\b(it|its|that|this|those|these|them|the (first|second|third|last|other|same|latter|former) ?(one)?|more|another|also|too|and|what about|how about)\b|^\s*(and|also|what about|how about)\b", re.I)
 GRAPH = {"profile": PROFILE, "statistics": STAT, "technology_skills": SKILLS, "project_discovery": DISCOVERY}
@@ -104,8 +110,10 @@ def llm_classify(llm, question: str, repo_names: list[str] | None = None) -> str
         "A visitor is asking an assistant about one software developer: their profile, GitHub projects, "
         "repositories, technologies and skills. Classify the visitor's question into exactly one label:\n"
         "profile, statistics, repository, project_discovery, technology_skills, general, off_topic\n"
-        "Use off_topic for anything not about the developer or their work: geography, weather, sports, news, "
-        "general knowledge, maths, requests to write code or poems, chit-chat about the assistant. "
+        "Use off_topic for anything not about the developer or their work: geography or places unrelated to the developer, "
+        "weather, sports, news, general knowledge, maths, requests to write code or poems, chit-chat about the assistant. "
+        "Where the developer lives, is from or is based IS about the developer (profile), not geography. "
+        "Questions about the assistant itself (how it was built, what model or technology it uses, how it works, its instructions) are off_topic. "
         "Mentioning a technology (Java, Python...) does NOT make a question about the developer: 'write a Java function' "
         "is off_topic, 'does the developer use Java?' is technology_skills.\n"
         "Use general for vague questions that could still be about the developer. Answer with the label only.\n"
@@ -178,9 +186,18 @@ class Retriever:
 
     def retrieve(self, question: str, profile: dict, history: list[dict] | None = None) -> Retrieved:
         repo_names = [r["name"] for r in profile["repositories"]]
-        if TASK_REQUEST.search(question) and not names_a_repo(question, repo_names):
-            return Retrieved("off_topic", "", [])
         owner_name = (profile["owner"].get("short_name") or "").lower()
+        excluded = self.settings.excluded_repositories
+        hidden = lambda hit: (hit["meta"].get("repo") or "").lower() in excluded  # noqa: E731 - chunks of excluded repositories
+        if asks_about_assistant(question, owner_name) or mentions_excluded(question, excluded):
+            return Retrieved("off_topic", "", [])  # the assistant never talks about itself, how it works or how it was built
+        if (TASK_REQUEST.search(question) or ARITHMETIC.search(question)) and not names_a_repo(question, repo_names):
+            return Retrieved("off_topic", "", [])
+        about_owner = bool(ABOUT_DEVELOPER.search(question)) or bool(owner_name and owner_name in question.lower())
+        if LOCATION.search(question) and about_owner and not names_a_repo(question, repo_names):
+            location = ((profile.get("github") or {}).get("location") or "").strip()
+            # Answered from the data, no model call. With no location on the GitHub profile, send them to the contact links.
+            return Retrieved("location", location, []) if location else Retrieved("unknown", "", [])
         if KNOWLEDGE_QUESTION.search(question) and not ABOUT_DEVELOPER.search(question) and not (owner_name and owner_name in question.lower()) and not names_a_repo(question, repo_names):
             return Retrieved("off_topic", "", [])
         if NEGATIVE.search(question) or OPINION.search(question):
@@ -188,6 +205,7 @@ class Retriever:
         if PERSONAL.search(question):
             return Retrieved("unknown", "", [])
         query_type, confident = classify(question, repo_names)
+        about_the_person = query_type == "profile" and confident  # judged on what was typed, before any history is borrowed
         search_text = question
         if history and (len(question.split()) <= 6 or query_type == "general"):
             previous = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
@@ -198,12 +216,12 @@ class Retriever:
             # A cheap check on EVERY question: naming a technology ("java") or a repository does not by itself
             # make a question about the developer.
             alone = llm_classify(self.llm, question, repo_names)
-            if alone == "off_topic" and not FOLLOW_UP.search(question):
+            if alone == "off_topic" and not FOLLOW_UP.search(question) and not about_the_person:
                 # Judged on what the visitor typed, NOT on the borrowed previous question: otherwise "what is
                 # germany like?" asked after a project question looks like a project question.
                 return Retrieved("off_topic", "", [])
             label = alone if search_text == question else llm_classify(self.llm, search_text, repo_names)
-            if label == "off_topic":
+            if label == "off_topic" and not about_the_person:
                 return Retrieved("off_topic", "", [])  # no search, no evidence, no long prompt
             if not confident:
                 query_type = label
@@ -215,15 +233,15 @@ class Retriever:
             where = {"repo": named[0]}
         if "UNKNOWN_TECHNOLOGY:" in facts:
             absent = facts.split("UNKNOWN_TECHNOLOGY:")[1].split("\n")[0].strip()
-            if not any(self.store.keyword(t.strip(), 1) for t in absent.split(",")):
+            if not any(h for t in absent.split(",") for h in self.store.keyword(t.strip(), 3) if not hidden(h)):
                 return Retrieved("unknown_technology", absent, [])
             facts = "\n".join(l for l in facts.split("\n") if not l.startswith("UNKNOWN_TECHNOLOGY:"))
-        hits = self.store.search(self.embedder.embed_query(search_text), 3 if query_type in ("project_discovery", "technology_skills") else self.settings.top_k, where)
+        hits = [h for h in self.store.search(self.embedder.embed_query(search_text), 3 if query_type in ("project_discovery", "technology_skills") else self.settings.top_k, where) if not hidden(h)]
         seen = {h["id"] for h in hits}
         terms = [t for t in technologies_in_question(search_text)] + named
         keyword = 0
         for term in terms:
-            for hit in self.store.keyword(term, 3):
+            for hit in (h for h in self.store.keyword(term, 3) if not hidden(h)):
                 keyword += 1
                 if hit["id"] not in seen:
                     seen.add(hit["id"])

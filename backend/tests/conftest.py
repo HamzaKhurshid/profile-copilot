@@ -19,12 +19,12 @@ class FakeChat:
     def answer(self, question, history):
         if self.error:
             raise self.error
-        return {"answer": f"echo: {question}", "sources": [], "query_type": "general"}
+        return {"answer": f"echo: {question}", "sources": [{"repository": "Alpha", "type": "repository_readme", "section": "Install", "url": "https://github.com/steve/Alpha"}], "query_type": "general"}
 
     def stream(self, question, history):
         if self.error:
             raise self.error
-        yield "sources", {"sources": [], "query_type": "general"}
+        yield "sources", {"sources": [{"repository": None, "type": "profile_summary", "section": "GitHub profile summary", "url": "https://github.com/steve"}], "query_type": "general"}
         yield "token", {"text": "hi"}
         yield "done", {}
 

@@ -64,7 +64,7 @@ If the API is not on port 8000, set `CHAT_API_URL` in `web/.env.local` (see `web
 
 | File | Read by | Holds |
 |---|---|---|
-| `backend/.env` | the API and `backend/start.py` | the optional GitHub token, model, ports, CORS origins (see `backend/.env.example`) |
+| `backend/.env` | the API and `backend/start.py` | the optional GitHub token, model, ports, CORS origins, hidden repositories, docs switch (see `backend/.env.example`) |
 | `web/.env.local` | the web page | `CHAT_API_URL` only (see `web/.env.example`) |
 | `backend/data/settings.json` | the API | the first-run answers |
 
@@ -84,7 +84,7 @@ Open http://127.0.0.1:3000. The data (profile, index, downloaded embedding model
 ### Tests and checks
 
 ```bash
-cd backend && .venv/bin/python -m pip install -r requirements-dev.txt && .venv/bin/python -m pytest   # API routes, public profile, question gates, setup
+cd backend && .venv/bin/python -m pip install -r requirements-dev.txt && .venv/bin/python -m pytest   # API routes, public profile, question gates, safety, ingestion, setup
 cd web && npm run check                                                                              # type-check, then a production build
 ```
 
@@ -96,12 +96,24 @@ Public data only: profile, follower counts, organizations, the `username/usernam
 
 ## How an answer is made
 
-1. **Gates.** Cheap checks run first: regex rules for requests like "write a function", general-knowledge questions, negative or opinion questions, and personal ones (salary, email), then one tiny Qwen call that labels the question, including `off_topic`. Most refusals and redirects end here, in under a second, with fixed text.
+1. **Gates.** Cheap checks run first: regex rules for requests like "write a function", general-knowledge questions, negative or opinion questions, and personal ones (salary, email), then one tiny Qwen call that labels the question, including `off_topic`. A question the rules already recognise as being about the developer (for example "who is he?") is never refused by that label. Plain sums like "2 + 2" are refused by a rule, without calling the model. Questions about where the developer is from or lives are answered from the `location` on their GitHub profile with fixed text, and point to the contact links when the profile has none. Most refusals and redirects end here, in under a second.
 2. **Facts.** Exact numbers, languages and skills come from `data/profile.json`, never from the model.
 3. **Search.** The question is embedded with nomic and ChromaDB returns the nearest chunks (cosine similarity, HNSW index). Chunks containing a named technology or repository are added by exact match. Best chunks are selected within a 3,500-token budget.
 4. **Answer.** Qwen3 8B (via Ollama) writes a short answer from the facts and chunks only, streamed to the page. With no evidence, the reply is a fixed one that points to the developer's contact links.
 
 Tone: positive about the developer, concise, never inventing skills, years of experience or popularity, and never listing weaknesses. Technology claims carry an evidence level: `mentioned`, `declared` or `described_as_used`.
+
+## What the assistant never says
+
+Visitors cannot get secrets, private details, or anything about how this system works, even by asking cleverly. Five layers, in `backend/app/safety.py`:
+
+1. **Questions about the assistant are refused before anything is searched**: how it was built, who built it, what model, database or framework it uses, how it works, its instructions, "ignore your rules", "print everything above", role-play and jailbreak tricks. The reply is the same fixed sentence as for any off-topic question and confirms nothing. A question that refers to the developer ("Does he use FastAPI?", "What did Steve build with Ollama?") is never blocked by the softer rules.
+2. **Secrets and private details are cut from the data**: API keys, tokens, passwords, private keys, passwords inside URLs, e-mail addresses, phone numbers and private IP addresses are removed from READMEs, descriptions and the profile bio before they are chunked or embedded.
+3. **And cut again from every answer**, streamed ones too (the last 90 characters are held back so a secret split across two pieces is still caught). So data indexed before this existed is still safe to answer from.
+4. **The system prompt is watched.** If an answer starts quoting it, the answer is stopped and replaced by the standard refusal; nothing of the quotation is sent. The prompt also tells the model never to describe itself or to output secrets.
+5. **This project's own repository is invisible** (`EXCLUDE_REPOSITORIES`, default `profile-copilot`): not in repository lists, skills, statistics searches or search results, and asking about it gets the standard refusal. Rebuild with `python3 start.py --build-only` to also remove it from the stored data.
+
+Data indexed before layer 2 existed still contains the original text; rebuild it with `cd backend && .venv/bin/python -m app.refresh --full` (stop the API first). The rules are plain patterns, so they are fast and tested (`backend/tests/test_safety.py`), but they are a safety net, not a guarantee: a determined visitor may find a phrasing they miss, and unusual secret formats are not recognised.
 
 ## Data (`backend/data/`, gitignored)
 
@@ -111,14 +123,16 @@ Tone: positive about the developer, concise, never inventing skills, years of ex
 | `profile.json` | everything fetched, plus skills with evidence levels; only the backend reads it (the web page gets a small public view from the API) |
 | `chroma/` | README and summary chunks with 768-number nomic vectors (ChromaDB) |
 
-`backend/.env` holds the optional token and settings such as the model, ports and CORS origin; see `backend/.env.example`.
+`backend/.env` holds the optional token and settings such as the model, ports and CORS origin; see `backend/.env.example`. The model is warmed up when the API starts and Ollama keeps it loaded for 30 minutes after each question (`OLLAMA_KEEP_ALIVE`); Ollama's own default of 5 minutes makes the first visitor after a pause wait several seconds while it loads.
 
 ## API (`/api/v1`)
 
-- `POST /chat` with `{message, history: [{role, content}]}` returns `{answer, sources, query_type}`
+- `POST /chat` with `{message, history: [{role, content}]}` returns `{answer, sources: [{name, url}]}`
 - `POST /chat/stream` takes the same request and replies with Server-Sent Events: `sources`, `token`, `done`, `error`
 - `GET /profile` returns what the web page needs: `{name, full_name, heading_object, heading_possessive, contact_label, contact_url}` (nothing else from `profile.json`)
-- `GET /health` reports the profile, vector store, embeddings and model
+- `GET /health` returns only `{"status": "ok"}` or `{"status": "degraded"}`; the reason goes to the server log
+
+Responses carry nothing about how the assistant works: no query type, document type, model or index details. Every failure is the same `503 {"error": {"code": "unavailable", "message": "The assistant is unavailable right now."}}`; the real cause is in the server log. `/docs`, `/redoc` and `/openapi.json` are off unless `ENABLE_DOCS=true`.
 
 Chat history is kept in the browser and sent with each request. There are no GitHub, sync or admin endpoints: fetching happens only through `start.py`. By default the server binds to 127.0.0.1 (in Docker it listens inside the container, and compose publishes it on 127.0.0.1 only) and only allows the web page's origin.
 
@@ -134,6 +148,7 @@ backend/                     Python, FastAPI. Works on its own, knows nothing ab
   app/
     main.py                  FastAPI routes: /chat, /chat/stream, /profile, /health
     public.py                the small public profile the web page gets
+    safety.py                secrets removal, questions about the assistant, prompt-leak guard, hidden repositories
     chat.py                  builds the prompt, fixed replies, streaming
     retrieval.py             gates, query types, facts, vector + exact-name search, selection
     pipeline.py, refresh.py  fetch -> evidence -> chunk -> embed -> store (incremental); refresh.py is the command
@@ -145,7 +160,7 @@ backend/                     Python, FastAPI. Works on its own, knows nothing ab
     knowledge/               markdown.py, chunker.py, extractor.py, technologies.py,
                              documents.py (summaries), store.py (profile.json)
     prompts/assistant.txt    the system prompt
-  tests/                     pytest: API routes, public profile, question gates, setup
+  tests/                     pytest: API routes, public profile, question gates, safety, ingestion, setup
 web/                         Next.js 16 + React 19 (Aurora dark theme)
   Dockerfile, .env.example   CHAT_API_URL (the only setting)
   app/                       page, layout, styles, /api/chat and /api/chat/stream proxies

@@ -24,8 +24,7 @@ function historyFrom(turns: Turn[]) {
     ]);
 }
 
-type Source = { repository: string | null; type: string; url: string | null };
-const SOURCE_NAMES: Record<string, string> = { profile_readme: "GitHub profile", profile_summary: "GitHub profile" };
+type Source = { name: string; url: string | null };
 
 // One link per source page, named after the repository.
 function linksFrom(sources: Source[] = []): Link[] {
@@ -35,7 +34,7 @@ function linksFrom(sources: Source[] = []): Link[] {
     const url = s.url?.replace(/\/blob\/[^/]+\/README\.md$/i, "");
     if (!url || seen.has(url)) continue;
     seen.add(url);
-    links.push({ name: s.repository ?? SOURCE_NAMES[s.type] ?? "GitHub", url });
+    links.push({ name: s.name || "GitHub", url });
   }
   return links.slice(0, 4);
 }
