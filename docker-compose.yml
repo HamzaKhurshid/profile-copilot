@@ -1,0 +1,36 @@
+# Both apps in containers. Ollama (the language model) runs on the host: start it there first.
+#
+#   docker compose build
+#   docker compose run --rm backend python scripts/setup_owner.py --username <github-name> --yes   # once
+#   docker compose run --rm backend python -m app.refresh                                        # once, and to refresh
+#   docker compose up
+#
+# Then open http://127.0.0.1:3000
+services:
+  backend:
+    build: ./backend
+    environment:
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      CORS_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - profile-data:/app/data
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+
+  web:
+    build: ./web
+    environment:
+      CHAT_API_URL: http://backend:8000
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+
+volumes:
+  profile-data:

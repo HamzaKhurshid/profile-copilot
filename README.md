@@ -1,6 +1,6 @@
 # Profile Copilot
 
-A chatbot that answers questions about one developer, using only their public GitHub data. Visitors ask things like "What has he built?" or "Does she use Python?" and get short, friendly, grounded answers with links to the repositories. Everything runs on your own machine.
+A chatbot that answers questions about one developer, using only their public GitHub data. Visitors ask things like "What has he built?" or "Does she use Python?" and get short, friendly, grounded answers with links to the repositories. Everything runs on your own machine, or in containers on a machine you choose.
 
 ```
 GitHub  ->  fetch  ->  chunk  ->  embed  ->  ChromaDB + profile.json      (once, at setup)
@@ -10,9 +10,10 @@ question -> gates -> facts + vector search -> Qwen3 8B -> streamed answer   (eve
 
 ## Requirements
 
-- Python 3.11 or newer
-- [Ollama](https://ollama.com) with the `qwen3:8b` model (setup offers to pull it)
+- Python 3.11 or newer (the first `python3 start.py` can run on an older one; it builds the environment with a newer Python it finds)
+- [Ollama](https://ollama.com), installed **and running**, with the `qwen3:8b` model. Setup offers to pull the model, but it cannot start Ollama for you; without it the data is still built and only answering questions fails
 - Node.js 20 or newer, for the web page
+- Docker is optional, only for the container setup below
 
 ## Quick start
 
@@ -22,23 +23,32 @@ From the repository root:
 python3 start.py
 ```
 
-The first run asks for a GitHub username, your name, pronouns, LinkedIn (skipped if your GitHub profile lists it) and an optional GitHub token. It then installs the backend dependencies, fetches GitHub, builds the knowledge base, and starts the API (http://127.0.0.1:8000) and the web page (http://127.0.0.1:3000). Open the web page and ask a question. Ctrl+C stops both. Later runs skip the questions and the fetch and just start.
+The first run asks for a GitHub username, your name, pronouns, LinkedIn (skipped if your GitHub profile lists it) and an optional GitHub token. It then installs the backend dependencies, fetches GitHub, builds the knowledge base, and starts the API (http://127.0.0.1:8000) and the web page (http://127.0.0.1:3000). Open the web page and ask a question. Ctrl+C (or `kill`) stops both. Later runs skip the questions and the fetch and just start.
 
 The token is saved to `backend/.env` with owner-only permissions. Create one at https://github.com/settings/tokens/new with no scopes: it only raises GitHub's limit from 60 to 5,000 requests an hour. The first run also downloads the embedding model (a few hundred MB) and, if missing, offers to pull `qwen3:8b` (about 5 GB).
 
 ## Commands
 
 ```bash
-python3 start.py               # set up if needed, then start the API and the web page
+python3 start.py               # set up if needed, then start the API and the web page (development)
+python3 start.py --prod        # same, but the web page is built (next build) and served with next start
 python3 start.py --build-only  # fetch and index GitHub again (changed repositories only), start nothing
 python3 start.py --reset       # delete everything in backend/data/ (asks first); keeps .env and the code
+python3 start.py --yes --username octocat   # first run with no questions (also: --name, --short-name, --pronoun, --linkedin, --token)
 ```
 
-To switch to another GitHub account: `--reset`, then `python3 start.py` and answer the questions. The saved token is reused. One person is held at a time; a new account replaces the previous data.
+`--yes`, or running without a terminal (CI, a container), never asks anything: `--username` is then required and the other answers take their defaults. To switch to another GitHub account: `--reset`, then `python3 start.py` and answer the questions. The saved token is reused. One person is held at a time; a new account replaces the previous data.
+
+### Who does what
+
+| Script | Job |
+|---|---|
+| `start.py` (root) | the whole project: prepares the backend, installs the web dependencies, starts both, stops both |
+| `backend/start.py` | the backend only, and it works on its own: first-run questions, Python environment, Ollama check, fetch and index, start the API. Extra flags: `--prepare` (everything but starting), `--serve` (only start the API), `--prod` |
+| `backend/scripts/` | `setup_owner.py` (the first-run questions) and `common.py` (helpers). Standard library only, so they run before anything is installed |
+| `python -m app.refresh` (in `backend/`) | the fetch, chunk, embed and store pipeline. `start.py` runs it; run it by hand with `--full` to rebuild everything |
 
 ### Running the two apps separately
-
-The root `start.py` is a thin wrapper around `backend/start.py` and the web app in `web/`. To run them yourself:
 
 ```bash
 # terminal 1: the API only
@@ -48,7 +58,37 @@ cd backend && python3 start.py
 cd web && npm install && npm run dev
 ```
 
-If the API is not on port 8000, set `CHAT_API_URL` in `web/.env.local` (see `web/.env.example`) and restart the page. Use `127.0.0.1`, not `localhost`, to open the page.
+If the API is not on port 8000, set `CHAT_API_URL` in `web/.env.local` (see `web/.env.example`) and restart the page. Use `127.0.0.1`, not `localhost`, to open the page. The page needs only that URL: it asks the API for the profile (`GET /api/v1/profile`) and for answers, and never reads the backend's files, so the two can run on different machines.
+
+### Configuration files
+
+| File | Read by | Holds |
+|---|---|---|
+| `backend/.env` | the API and `backend/start.py` | the optional GitHub token, model, ports, CORS origins (see `backend/.env.example`) |
+| `web/.env.local` | the web page | `CHAT_API_URL` only (see `web/.env.example`) |
+| `backend/data/settings.json` | the API | the first-run answers |
+
+### Docker (optional)
+
+Ollama stays on your computer; the two apps run in containers. Start Ollama first, then:
+
+```bash
+docker compose build
+docker compose run --rm backend python scripts/setup_owner.py --username <github-name> --yes   # once
+docker compose run --rm backend python -m app.refresh                                        # once, and to refresh
+docker compose up
+```
+
+Open http://127.0.0.1:3000. The data (profile, index, downloaded embedding model) lives in the `profile-data` volume. The backend reaches Ollama at `host.docker.internal:11434`; change `OLLAMA_BASE_URL` to point elsewhere.
+
+### Tests and checks
+
+```bash
+cd backend && .venv/bin/python -m pip install -r requirements-dev.txt && .venv/bin/python -m pytest   # API routes, public profile, question gates, setup
+cd web && npm run check                                                                              # type-check, then a production build
+```
+
+The tests use fake services, so they need no Ollama, no network and no model download.
 
 ## What is fetched
 
@@ -68,7 +108,7 @@ Tone: positive about the developer, concise, never inventing skills, years of ex
 | File | Holds |
 |---|---|
 | `settings.json` | the setup answers (username, name, pronouns, LinkedIn) |
-| `profile.json` | everything fetched, plus skills with evidence levels; the web page reads it directly |
+| `profile.json` | everything fetched, plus skills with evidence levels; only the backend reads it (the web page gets a small public view from the API) |
 | `chroma/` | README and summary chunks with 768-number nomic vectors (ChromaDB) |
 
 `backend/.env` holds the optional token and settings such as the model, ports and CORS origin; see `backend/.env.example`.
@@ -77,22 +117,26 @@ Tone: positive about the developer, concise, never inventing skills, years of ex
 
 - `POST /chat` with `{message, history: [{role, content}]}` returns `{answer, sources, query_type}`
 - `POST /chat/stream` takes the same request and replies with Server-Sent Events: `sources`, `token`, `done`, `error`
+- `GET /profile` returns what the web page needs: `{name, full_name, heading_object, heading_possessive, contact_label, contact_url}` (nothing else from `profile.json`)
 - `GET /health` reports the profile, vector store, embeddings and model
 
-Chat history is kept in the browser and sent with each request. There are no GitHub, sync or admin endpoints: fetching happens only through `start.py`. The server binds to 127.0.0.1 and only allows the web page's origin.
+Chat history is kept in the browser and sent with each request. There are no GitHub, sync or admin endpoints: fetching happens only through `start.py`. By default the server binds to 127.0.0.1 (in Docker it listens inside the container, and compose publishes it on 127.0.0.1 only) and only allows the web page's origin.
 
 ## Project layout
 
 ```
-start.py                     run everything from the root (wraps backend/start.py --web)
-backend/                     Python, FastAPI
-  start.py                   questions, venv, fetch, start the API; --web, --build-only, --reset
-  requirements.txt, .env.example
+start.py                     run everything from the root: backend + web page
+docker-compose.yml           both apps in containers (Ollama stays on the host)
+backend/                     Python, FastAPI. Works on its own, knows nothing about web/
+  start.py                   questions, venv, Ollama check, fetch, start the API; --prepare, --serve, --prod, --build-only, --reset, --yes
+  scripts/                   setup_owner.py (first-run questions), common.py (helpers); standard library only
+  Dockerfile, requirements.txt, requirements-dev.txt, pytest.ini, .env.example
   app/
-    main.py                  FastAPI routes: /chat, /chat/stream, /health
+    main.py                  FastAPI routes: /chat, /chat/stream, /profile, /health
+    public.py                the small public profile the web page gets
     chat.py                  builds the prompt, fixed replies, streaming
     retrieval.py             gates, query types, facts, vector + exact-name search, selection
-    pipeline.py, refresh.py  fetch -> evidence -> chunk -> embed -> store (incremental)
+    pipeline.py, refresh.py  fetch -> evidence -> chunk -> embed -> store (incremental); refresh.py is the command
     embeddings.py            nomic-embed-text-v1.5 via sentence-transformers
     vectors.py               ChromaDB wrapper
     llm.py                   Ollama client (chat and streaming)
@@ -101,11 +145,12 @@ backend/                     Python, FastAPI
     knowledge/               markdown.py, chunker.py, extractor.py, technologies.py,
                              documents.py (summaries), store.py (profile.json)
     prompts/assistant.txt    the system prompt
+  tests/                     pytest: API routes, public profile, question gates, setup
 web/                         Next.js 16 + React 19 (Aurora dark theme)
-  .env.example               CHAT_API_URL, PROFILE_FILE (both optional)
+  Dockerfile, .env.example   CHAT_API_URL (the only setting)
   app/                       page, layout, styles, /api/chat and /api/chat/stream proxies
   components/                chat.tsx (streaming chat), answer-text.tsx (safe rendering)
-  lib/profile.ts             reads backend/data/profile.json
+  lib/profile.ts             asks the API for the profile (GET /api/v1/profile)
 ```
 
 ## Stack
@@ -120,6 +165,7 @@ web/                         Next.js 16 + React 19 (Aurora dark theme)
 | Vector database | ChromaDB, persistent, cosine |
 | Language model | Qwen3 8B through Ollama, temperature 0.2 |
 | Web | Next.js, React, TypeScript |
+| Tests | pytest (backend), `tsc` and `next build` (web) |
 
 ## Notes and limits
 
@@ -127,4 +173,6 @@ web/                         Next.js 16 + React 19 (Aurora dark theme)
 
 - The rule-based gates are English only, and the Qwen label can occasionally vary, so an unusual off-topic question may get through.
 - Full answers take roughly 4 to 30 seconds on a laptop with the 8B model; streaming makes the wait readable.
-- There are no automated tests or metrics yet.
+- There is no rate limit or login on the chat: it is meant for one person's machine or a trusted network. Put a proxy with limits in front before exposing it to the internet.
+- Tests cover the API, the public profile, the question gates and the setup flags. The retrieval quality and the model's answers are not measured yet.
+- The Docker files were written and validated with `docker compose config`, but the images were not built here (the Docker daemon was not running).

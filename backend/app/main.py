@@ -1,5 +1,5 @@
-"""The API: chat (plain and streaming) and health. GitHub fetching is never reachable from here:
-it only happens through start.py."""
+"""The API: chat (plain and streaming), the public profile, and health. GitHub fetching is never reachable
+from here: it only happens through start.py."""
 
 import json
 import logging
@@ -17,6 +17,7 @@ from app.config import PROFILE_FILE, get_settings
 from app.embeddings import Embedder
 from app.knowledge.store import read_profile
 from app.llm import LLMUnavailable, OllamaLLM
+from app.public import public_profile
 from app.retrieval import Retriever
 from app.vectors import VectorStore
 
@@ -83,6 +84,12 @@ def chat_stream(body: ChatRequest, request: Request):
             yield f"event: error\ndata: {json.dumps({'code': 'llm_unavailable', 'message': str(e)})}\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/v1/profile")
+def profile():
+    """Who the assistant is about, for the web page's headings and contact link. Only public fields."""
+    return public_profile(read_profile())
 
 
 @app.get("/api/v1/health")

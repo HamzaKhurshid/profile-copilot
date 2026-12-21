@@ -1,7 +1,7 @@
-// Who the assistant is about. It is read straight from the backend's data/profile.json, which `start.py`
-// writes after fetching GitHub. There is no profile API: the chat is the only thing the page asks the backend.
-import { readFile } from "node:fs/promises";
-import path from "node:path";
+// Who the assistant is about. The page asks the Python API for it (GET /api/v1/profile), the same way it asks
+// for chat answers, so the web app never needs to see the backend's files and can run on another machine.
+import { cache } from "react";
+import { connection } from "next/server";
 
 export type Profile = {
   name: string;
@@ -12,7 +12,7 @@ export type Profile = {
   contact_url: string;
 };
 
-// Shown only if data/profile.json has not been created yet (run `python3 start.py` in backend/).
+// Shown when the API is not reachable or has no profile yet.
 const FALLBACK: Profile = {
   name: "this developer",
   full_name: "this developer",
@@ -22,27 +22,17 @@ const FALLBACK: Profile = {
   contact_url: "",
 };
 
-const PRONOUNS: Record<string, [string, string]> = { he: ["him", "his"], she: ["her", "her"], they: ["them", "their"] };
+const API_URL = process.env.CHAT_API_URL ?? "http://127.0.0.1:8000";
 
-const PROFILE_FILE = process.env.PROFILE_FILE ?? path.resolve(process.cwd(), "../backend/data/profile.json");
-
-export async function loadProfile(): Promise<Profile> {
+// cache() makes the layout and the page share one request per page view.
+export const loadProfile = cache(async (): Promise<Profile> => {
+  await connection(); // the profile changes after a refresh, so never render it at build time
   try {
-    const data = JSON.parse(await readFile(PROFILE_FILE, "utf-8"));
-    const owner = data.owner ?? {};
-    const github = data.github ?? {};
-    const [object, possessive] = PRONOUNS[owner.pronoun] ?? PRONOUNS.they;
-    const name = owner.short_name || github.name || github.username;
-    const linkedin = owner.linkedin as string | undefined;
-    return {
-      name,
-      full_name: owner.name || name,
-      heading_object: object,
-      heading_possessive: possessive,
-      contact_label: linkedin ? "LinkedIn" : "GitHub",
-      contact_url: linkedin || github.url || "",
-    };
-  } catch {
+    const reply = await fetch(`${API_URL}/api/v1/profile`, { cache: "no-store", signal: AbortSignal.timeout(5_000) });
+    if (!reply.ok) return FALLBACK;
+    return { ...FALLBACK, ...(await reply.json()) };
+  } catch (error) {
+    console.error("Profile API unreachable", error);
     return FALLBACK;
   }
-}
+});

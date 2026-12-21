@@ -1,5 +1,5 @@
-"""data/profile.json: everything fetched from GitHub, in one file. The frontend reads it too.
-It is written to a temp file and renamed, so a crash can never leave it half-written."""
+"""data/profile.json: everything fetched from GitHub, in one file. Only the backend reads it; the web page gets
+its small public view from GET /api/v1/profile. It is written to a temp file and renamed, so a crash can never leave it half-written."""
 
 import json
 import os

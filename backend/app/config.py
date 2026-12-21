@@ -9,7 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
 SETTINGS_FILE = DATA / "settings.json"  # the first-run answers
-PROFILE_FILE = DATA / "profile.json"  # everything fetched from GitHub; the frontend reads this too
+PROFILE_FILE = DATA / "profile.json"  # everything fetched from GitHub; only the backend reads it
 CHROMA_DIR = DATA / "chroma"
 PRONOUNS = {"he": "he/him", "she": "she/her", "they": "they/them"}
 

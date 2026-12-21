@@ -1,141 +1,45 @@
 #!/usr/bin/env python3
-"""One command to set up and run the assistant.
+"""Run the backend on its own: set it up if needed, then start the API. It knows nothing about the web page;
+`python3 start.py` in the repository root starts both.
 
-    python3 start.py              first run: asks a few questions, installs, fetches GitHub, starts the API
-    python3 start.py --web        same, and also start the web page at http://127.0.0.1:3000
-    python3 start.py --build-only fetch and index, but do not start the server
-    python3 start.py --reset      delete everything in data/ (answers, fetched data, index); keeps .env (token)
+    python3 start.py              first run: asks a few questions, installs, fetches GitHub, then starts the API
+    python3 start.py --prod       start the API the way a server should (proxy headers, no server banner)
+    python3 start.py --build-only fetch and index GitHub again (changed repositories only), start nothing
+    python3 start.py --prepare    do everything up to starting the API (what the root start.py uses), start nothing
+    python3 start.py --serve      only start the API; fails with a clear message if it was never set up
+    python3 start.py --reset      delete everything in data/ (asks first); keeps .env (token), the code and the venv
+    python3 start.py --yes        never ask a question: take defaults (needs --username on a first run)
 
 To use another GitHub account: --reset, then run it again and answer the questions.
 
 Uses only the Python standard library, so it runs before anything is installed."""
 
-import getpass
-import socket
+import argparse
 import hashlib
 import json
 import os
-import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
-import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-DATA = ROOT / "data"
-SETTINGS = DATA / "settings.json"
-ENV = ROOT / ".env"
-WEB = ROOT.parent / "web"
-VENV = ROOT / ".venv"
+sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts"))
+import setup_owner  # noqa: E402
+from common import BACKEND, DATA, SETTINGS, ask, is_interactive, merged_env  # noqa: E402
+
+VENV = BACKEND / ".venv"
 VENV_PY = VENV / "bin" / "python"
-REQ = ROOT / "requirements.txt"
-HASH = ROOT / ".requirements.hash"
+REQ = BACKEND / "requirements.txt"
+HASH = BACKEND / ".requirements.hash"
+MIN_PYTHON = (3, 11)
 MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:8b")
 OLLAMA = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
-API = "https://api.github.com"
-
-
-def ask(prompt: str, default: str = "") -> str:
-    suffix = f" [{default}]" if default else ""
-    answer = input(f"{prompt}{suffix}: ").strip()
-    return answer or default
-
-
-def github_get(path: str, token: str = ""):
-    request = urllib.request.Request(API + path, headers={"Accept": "application/vnd.github+json", "User-Agent": "profile-copilot", **({"Authorization": f"Bearer {token}"} if token else {})})
-    with urllib.request.urlopen(request, timeout=15) as response:
-        return json.load(response)
-
-
-def read_env() -> dict:
-    values = {}
-    if ENV.exists():
-        for line in ENV.read_text().splitlines():
-            if "=" in line and not line.lstrip().startswith("#"):
-                key, _, value = line.partition("=")
-                values[key.strip()] = value.strip()
-    return values
-
-
-def write_env(values: dict) -> None:
-    ENV.write_text("".join(f"{k}={v}\n" for k, v in values.items()))
-    ENV.chmod(0o600)  # the token is a secret: owner-only
-
-
-# ---------------------------------------------------------------- questions
-
-def setup() -> dict:
-    print("\nLet's set up your portfolio assistant. Nothing leaves this computer except calls to GitHub.\n")
-    env = read_env()
-    token = env.get("GITHUB_TOKEN", "")
-    while True:
-        username = ask("What is your GitHub username").lstrip("@")
-        if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})", username or ""):
-            print("  That doesn't look like a GitHub username (letters, digits and hyphens).")
-            continue
-        try:
-            user = github_get(f"/users/{username}", token)
-            break
-        except urllib.error.HTTPError as error:
-            if error.code == 404:
-                print("  GitHub doesn't know that user. Try again.")
-            elif error.code in (401, 403, 429):
-                print("  GitHub is limiting requests without a token (or rejected the one saved in .env).")
-                print("  Create one at https://github.com/settings/tokens/new (no scopes needed), then paste it here.")
-                token = getpass.getpass("  GitHub token (hidden): ").strip()
-                if token:
-                    env["GITHUB_TOKEN"] = token
-                    write_env(env)
-                    print("  Saved to .env (readable only by you). Trying again.")
-            else:
-                print(f"  GitHub answered {error.code}; try again.")
-        except OSError:
-            print("  Could not reach GitHub. Check your connection and try again.")
-    print(f"  Found {user.get('name') or user['login']} (@{user['login']}), {user.get('public_repos', 0)} public repositories.\n")
-
-    first = (user.get("name") or user["login"]).split()[0]
-    short_name = ask("What name should the assistant call you", first)
-    full_name = ask("Your full name (shown on the portfolio)", user.get("name") or short_name)
-    pronoun = ""
-    while pronoun not in ("he", "she", "they"):
-        pronoun = ask("Which pronouns should it use: he, she or they", "they").lower()
-
-    linkedin = ""
-    try:
-        for account in github_get(f"/users/{user['login']}/social_accounts", token):
-            if "linkedin.com" in account.get("url", ""):
-                linkedin = account["url"]
-                print(f"  Your GitHub profile already links LinkedIn: {linkedin}")
-    except (urllib.error.HTTPError, OSError):
-        pass
-    if not linkedin:
-        linkedin = ask("Your LinkedIn profile link (press Enter to skip)")
-        if linkedin and not linkedin.startswith("http"):
-            linkedin = "https://" + linkedin
-
-    if not token:
-        print("\nA GitHub token is optional. Without one GitHub allows 60 requests an hour, which is enough for a first run.")
-        token = getpass.getpass("GitHub token (press Enter to skip): ").strip()
-        if token:
-            env["GITHUB_TOKEN"] = token
-            write_env(env)
-            print("  Saved to .env (readable only by you).")
-
-    owner = {"github_username": user["login"], "name": full_name, "short_name": short_name, "pronoun": pronoun, "linkedin": linkedin}
-    DATA.mkdir(exist_ok=True)
-    SETTINGS.write_text(json.dumps(owner, indent=2))
-    print("\nSaved your answers to data/settings.json.")
-    return owner
 
 
 # ---------------------------------------------------------------- environment
-
-MIN_PYTHON = (3, 11)
-
 
 def find_python() -> str:
     """The interpreter used to create the venv: this one if it is new enough, else the newest one installed."""
@@ -153,11 +57,11 @@ def find_python() -> str:
 def venv_is_usable() -> bool:
     if not VENV_PY.exists():
         return False
-    result = subprocess.run([str(VENV_PY), "-c", f"import sys; sys.exit(sys.version_info < {MIN_PYTHON})"])
-    return result.returncode == 0
+    return subprocess.run([str(VENV_PY), "-c", f"import sys; sys.exit(sys.version_info < {MIN_PYTHON})"]).returncode == 0
 
 
 def ensure_venv() -> None:
+    """Create backend/.venv and install requirements.txt. Does nothing when both are already current."""
     if VENV.exists() and not venv_is_usable():
         print(f"The existing environment uses an old Python (needs {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+): recreating it...")
         shutil.rmtree(VENV)
@@ -173,7 +77,7 @@ def ensure_venv() -> None:
     HASH.write_text(wanted)
 
 
-def ollama_ready() -> bool:
+def ollama_ready(interactive: bool) -> bool:
     try:
         with urllib.request.urlopen(f"{OLLAMA}/api/tags", timeout=3) as response:
             names = [m["name"] for m in json.load(response).get("models", [])]
@@ -183,14 +87,14 @@ def ollama_ready() -> bool:
         return False
     if MODEL in names:
         return True
-    if ask(f"\nThe model {MODEL} is not downloaded (about 5 GB). Download it now? (y/n)", "y").lower().startswith("y") and shutil.which("ollama"):
+    if ask(f"\nThe model {MODEL} is not downloaded (about 5 GB). Download it now? (y/n)", "y", interactive).lower().startswith("y") and shutil.which("ollama"):
         return subprocess.run(["ollama", "pull", MODEL]).returncode == 0
     print(f"Run `ollama pull {MODEL}` before asking questions.")
     return False
 
 
 def server_running() -> bool:
-    env = {**os.environ, **read_env()}
+    env = merged_env()
     try:
         with socket.create_connection((env.get("APP_HOST", "127.0.0.1"), int(env.get("APP_PORT", "8000"))), timeout=1):
             return True
@@ -198,7 +102,9 @@ def server_running() -> bool:
         return False
 
 
-def reset() -> int:
+# ---------------------------------------------------------------- steps
+
+def reset(assume_yes: bool) -> int:
     """Delete everything in data/ (setup answers, fetched GitHub data, vector index). Keeps .env, the code and the venv."""
     if server_running():
         print("The assistant is still running. Stop it (Ctrl+C in its terminal) and run this again.")
@@ -206,11 +112,11 @@ def reset() -> int:
     if not DATA.exists():
         print("Nothing to delete.")
         return 0
-    print("This will delete everything in data/:")
+    print("This will delete everything in backend/data/:")
     for item in sorted(DATA.iterdir()):
         print(f"  data/{item.name}")
     print("Kept: .env (your GitHub token), the code and the Python environment.")
-    if input("Delete? [y/N] ").strip().lower() not in ("y", "yes"):
+    if not assume_yes and input("Delete? [y/N] ").strip().lower() not in ("y", "yes"):
         print("Nothing was deleted.")
         return 0
     shutil.rmtree(DATA)
@@ -218,67 +124,69 @@ def reset() -> int:
     return 0
 
 
-def main() -> int:
-    args = set(sys.argv[1:])
-    if args - {"--build-only", "--reset", "--web"}:
-        print(__doc__)
-        return 2
-    if "--reset" in args:
-        return reset()
-    set_up_now = not SETTINGS.exists()
-    if set_up_now:
-        setup()
+def prepare(args: argparse.Namespace) -> int:
+    """Everything except serving: the owner's answers, the venv, Ollama, and the fetched data."""
+    interactive = is_interactive(args.yes)
+    first_run = not SETTINGS.exists()
+    if first_run:
+        setup_owner.run(args, args.yes)
     ensure_venv()
-    ollama_ready()
-    profile = DATA / "profile.json"
-    if set_up_now or "--build-only" in args or not profile.exists():
+    ollama_ready(interactive)
+    if first_run or args.build_only or not (DATA / "profile.json").exists():
         print("\nFetching from GitHub and building the knowledge base...\n")
-        code = subprocess.run([str(VENV_PY), "-m", "app.refresh"], cwd=ROOT).returncode
-        if code != 0:
-            return code
-    if "--build-only" in args:
-        return 0
-    env = {**os.environ, **read_env()}
-    host, port = env.get("APP_HOST", "127.0.0.1"), env.get("APP_PORT", "8000")
-    api_cmd = [str(VENV_PY), "-m", "uvicorn", "app.main:app", "--host", host, "--port", port]
-    if "--web" not in args:
-        print(f"\nStarting the assistant at http://{host}:{port}/api/v1  (Ctrl+C to stop)\n")
-        try:
-            return subprocess.run(api_cmd, cwd=ROOT, env=env).returncode
-        except KeyboardInterrupt:
-            return 0
-    return run_with_web(api_cmd, env, host, port)
-
-
-def run_with_web(api_cmd: list[str], env: dict, host: str, port: str) -> int:
-    """Start the API and the Next.js page together; Ctrl+C stops both."""
-    if not WEB.is_dir() or not shutil.which("npm"):
-        print("The web page needs the web/ folder next to backend/ and Node.js (npm). Install Node.js, or start the page yourself.")
-        return 1
-    if not (WEB / "node_modules").exists():
-        print("\nInstalling the web page dependencies (first time only)...\n")
-        code = subprocess.run(["npm", "install"], cwd=WEB).returncode
-        if code != 0:
-            return code
-    print(f"\nStarting the assistant at http://{host}:{port}/api/v1 and the web page at http://127.0.0.1:3000  (Ctrl+C stops both)\n")
-    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))  # `kill` stops both too
-    api = subprocess.Popen(api_cmd, cwd=ROOT, env=env)
-    web = subprocess.Popen(["npm", "run", "dev"], cwd=WEB, env={**os.environ, "CHAT_API_URL": f"http://{host}:{port}"})
-    try:
-        while api.poll() is None and web.poll() is None:  # if either stops, stop the other
-            time.sleep(1)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        for process in (web, api):  # only the two processes started above
-            if process.poll() is None:
-                process.terminate()
-        for process in (web, api):
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
+        return subprocess.run([str(VENV_PY), "-m", "app.refresh"], cwd=BACKEND, env=merged_env()).returncode
     return 0
+
+
+def api_command(prod: bool) -> tuple[list[str], dict, str]:
+    env = merged_env()
+    host, port = env.get("APP_HOST", "127.0.0.1"), env.get("APP_PORT", "8000")
+    command = [str(VENV_PY), "-m", "uvicorn", "app.main:app", "--host", host, "--port", port]
+    if prod:
+        command += ["--proxy-headers", "--no-server-header", "--log-level", "info"]
+    return command, env, f"http://{host}:{port}/api/v1"
+
+
+def serve(prod: bool) -> int:
+    if not venv_is_usable() or not (DATA / "profile.json").exists():
+        print("The backend is not set up yet. Run `python3 start.py` (it sets everything up, then starts).")
+        return 1
+    command, env, url = api_command(prod)
+    print(f"\nStarting the assistant at {url}  (Ctrl+C to stop)\n")
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))  # `kill` stops the API too
+    api = subprocess.Popen(command, cwd=BACKEND, env=env)
+    try:
+        return api.wait()
+    except KeyboardInterrupt:
+        return 0
+    finally:  # never leave the API running when this script ends
+        if api.poll() is None:
+            api.terminate()
+            try:
+                api.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                api.kill()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--build-only", action="store_true", help="fetch and index again, start nothing")
+    parser.add_argument("--prepare", action="store_true", help="set everything up, start nothing")
+    parser.add_argument("--serve", action="store_true", help="only start the API")
+    parser.add_argument("--prod", action="store_true", help="start the API the way a server should")
+    parser.add_argument("--reset", action="store_true", help="delete everything in data/")
+    parser.add_argument("--yes", action="store_true", help="never ask a question")
+    setup_owner.add_arguments(parser)
+    args = parser.parse_args()
+
+    if args.reset:
+        return reset(args.yes)
+    if args.serve:
+        return serve(args.prod)
+    code = prepare(args)
+    if code != 0 or args.build_only or args.prepare:
+        return code
+    return serve(args.prod)
 
 
 if __name__ == "__main__":
