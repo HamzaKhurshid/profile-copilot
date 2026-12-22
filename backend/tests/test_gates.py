@@ -22,7 +22,7 @@ def retriever():
         ("What are his weaknesses?", "highlights"),
         ("Is he a good developer?", "highlights"),
         ("What is his salary?", "unknown"),
-        ("what is his email address", "unknown"),
+        ("what is his email address", "contact"),
     ],
 )
 def test_gates_answer_without_search_or_model(retriever, question, expected):

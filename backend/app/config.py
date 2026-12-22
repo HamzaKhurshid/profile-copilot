@@ -45,6 +45,7 @@ class Settings(BaseSettings):
 
     # Repositories the assistant must know nothing about (this project itself, by default). Comma-separated names.
     exclude_repositories: str = "profile-copilot"
+    show_private_contact: bool = True  # may the assistant give the owner's own e-mail and phone (from GitHub and LinkedIn)? Others' are always removed
     enable_docs: bool = False  # /docs and /openapi.json describe the whole API: off unless asked for (ENABLE_DOCS=true)
 
     app_host: str = "127.0.0.1"

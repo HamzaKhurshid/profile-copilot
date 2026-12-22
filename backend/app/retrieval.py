@@ -6,11 +6,12 @@ from dataclasses import dataclass, field
 from app.config import Settings
 from app.embeddings import Embedder
 from app.knowledge.markdown import count_tokens
+from app.linkedin.compare import current_employer, differences, sentence
 from app.knowledge.technologies import find_technology, technologies_in_question
 from app.safety import asks_about_assistant, mentions_excluded
 from app.vectors import VectorStore
 
-TYPES = ("profile", "statistics", "repository", "project_discovery", "technology_skills", "general", "off_topic")
+TYPES = ("profile", "statistics", "repository", "project_discovery", "technology_skills", "career", "contact", "general", "off_topic")
 STAT = re.compile(r"\bhow many\b|\bnumber of\b|\bcount\b|\btotal\b|\bmost (starred|popular)\b|\bstars?\b|\bfollowers?\b|\bfollowing\b|\blanguages? (does|do|is|are)\b|\bmain language|\bmost used language|\bstatistics?\b|\bstats\b", re.I)
 PROFILE = re.compile(r"\bwho (is|are)\b|\babout (him|her|them|you)\b|\bbackground\b|\bbio\b|\blocation\b|\bwhere (is|does|do)\b.*\b(live|based|work)|\bcompany\b|\blinkedin\b|\bcontact\b|\bintroduce\b|\btell me about\b|\bsummary\b|\borgani[sz]ations?\b", re.I)
 DISCOVERY = re.compile(r"\bprojects?\b|\bbuilt\b|\bbuilt\b|\bworked on\b|\bportfolio\b|\bapps?\b|\brepos?(itories)?\b|\bshowcase\b|\bexamples?\b|\bwhat (has|have|did)\b", re.I)
@@ -35,7 +36,20 @@ OPINION = re.compile(
 )
 PERSONAL = re.compile(
     r"\b(salary|salaries|compensation|hourly rate|day rate|rates?|price|availab(le|ility)|notice period|visa|marital|married|"
-    r"how old|\bage\b|religion|politic\w*|phone number|home address|email address|e-?mail|whatsapp|relocat\w*)\b",
+    r"how old|\bage\b|religion|politic\w*|home address|relocat\w*)\b",
+    re.I,
+)
+# How to reach the developer: answered from the owner's own contact details (GitHub and LinkedIn), no model.
+CONTACT = re.compile(
+    r"\b(e-?mail|phone|mobile|cell(?:phone)?|whatsapp|linkedin|contact(?:\s+(?:details|info|information|number))?|get in touch|reach\s+(?:him|her|them|out)|"
+    r"how\s+(?:can|do|could|should)\s+(?:i|we)\s+(?:reach|contact|get\s+(?:hold|in))|website|portfolio\s+site)\b",
+    re.I,
+)
+# Career history, which LinkedIn adds to GitHub. "experience with Java" is a skills question, not this.
+CAREER = re.compile(
+    r"\b(work(?:ed|s|ing)?\s+(?:at|for|history|experience)|employ(?:er|ers|ment)|companies|career|jobs?|roles?|positions?|resume|cv|education|degrees?|universit\w*|college|"
+    r"school|studied|graduat\w*|certif\w*|courses?|speaks?|fluent|years\s+of|how\s+long|since\s+when|previous(?:ly)?|currently|current\s+(?:role|job|position|employer|company)|"
+    r"volunteer\w*|awards?|honou?rs?)\b|\bexperience\b(?!\s+(?:with|in|using)\b)|\blanguages?\b.{0,25}\b(?:speak|spoken|fluent)\b|\bwhere\b.{0,25}\bwork(?:ed|s|ing)?\b",
     re.I,
 )
 # General-knowledge questions that never mention the developer: "explain how decorators work", "how do I centre a div".
@@ -88,12 +102,14 @@ def named_repos(question: str, repo_names: list[str]) -> list[str]:
     return sorted(found)
 
 
-def classify(question: str, repo_names: list[str]) -> tuple[str, bool]:
-    """Rules first. Returns (type, confident)."""
+def classify(question: str, repo_names: list[str], has_linkedin: bool = False) -> tuple[str, bool]:
+    """Rules first. Returns (type, confident). Career questions get their own type only when LinkedIn data exists."""
     if named_repos(question, repo_names):
         return "repository", True
     if STAT.search(question):
         return "statistics", True
+    if has_linkedin and CAREER.search(question) and not technologies_in_question(question):
+        return "career", True
     if technologies_in_question(question) or SKILLS.search(question):
         return "technology_skills", True
     if PROFILE.search(question):
@@ -109,7 +125,8 @@ def llm_classify(llm, question: str, repo_names: list[str] | None = None) -> str
     prompt = (
         "A visitor is asking an assistant about one software developer: their profile, GitHub projects, "
         "repositories, technologies and skills. Classify the visitor's question into exactly one label:\n"
-        "profile, statistics, repository, project_discovery, technology_skills, general, off_topic\n"
+        "profile, statistics, repository, project_discovery, technology_skills, career, contact, general, off_topic\n"
+        "career is for jobs, employers, work history, education, certifications and spoken languages; contact is for how to reach the developer. "
         "Use off_topic for anything not about the developer or their work: geography or places unrelated to the developer, "
         "weather, sports, news, general knowledge, maths, requests to write code or poems, chit-chat about the assistant. "
         "Where the developer lives, is from or is based IS about the developer (profile), not geography. "
@@ -140,8 +157,82 @@ def _repo_facts(repo: dict) -> str:
     return "\n".join(parts)
 
 
+LEVEL_WORDS = {"described_as_used": "described as used in", "declared": "listed as a requirement in", "mentioned": "mentioned in"}
+
+
+def _asked_technologies(question: str) -> set[str]:
+    return {(find_technology(w).name if find_technology(w) else w) for w in technologies_in_question(question)}
+
+
+def skill_sources_reply(question: str, profile: dict) -> str | None:
+    """Skill questions where LinkedIn has something to say: a fixed answer that names each source (no model).
+    None when LinkedIn adds nothing, so the normal GitHub path runs."""
+    ln = profile.get("linkedin")
+    names = _asked_technologies(question)
+    if not ln or not names:
+        return None
+    on_linkedin = {s["name"]: s["how"] for s in ln.get("skills", [])}
+    on_github = {s["name"]: s for s in profile.get("skills", [])}
+    if not any(n in on_linkedin for n in names) or any(n not in on_linkedin and n not in on_github for n in names):
+        return None
+    who = profile["owner"].get("short_name") or profile["github"]["username"]
+    parts = []
+    for n in sorted(names):
+        github = f"On GitHub, {n} is {LEVEL_WORDS[on_github[n]['level']]}: {', '.join(on_github[n]['repositories'][:3])}." if n in on_github else ""
+        if n in on_linkedin:
+            listed = on_linkedin[n] == "top_skills"
+            if github:
+                parts.append(f"{github} On LinkedIn, {who} has also listed {n}." if listed else f"{github} On LinkedIn, {who}'s experience descriptions also mention {n}.")
+            else:
+                parts.append(f"{who} has listed {n} on LinkedIn." if listed else f"{who}'s LinkedIn experience descriptions mention {n}.")
+        else:
+            parts.append(github)
+    return " ".join(parts)
+
+
+def _contact_hint(profile: dict) -> str:
+    links = [f"LinkedIn {profile['owner']['linkedin']}"] if profile["owner"].get("linkedin") else []
+    links.append(f"GitHub {profile['github']['url']}")
+    return " (" + ", ".join(links) + ")"
+
+
+def _difference_facts(profile: dict) -> list[str]:
+    return [f"CONFLICT: {sentence(d, _contact_hint(profile))}" for d in differences(profile)]
+
+
+def _linkedin_profile_facts(ln: dict) -> list[str]:
+    out = []
+    for label, key in (("Headline", "headline"), ("Location", "location")):
+        if ln.get(key):
+            out.append(f"[LinkedIn] {label}: {ln[key]}")
+    if current_employer(ln):
+        out.append(f"[LinkedIn] Current employer: {current_employer(ln)}")
+    return out
+
+
+def _linkedin_career_facts(ln: dict) -> list[str]:
+    out = _linkedin_profile_facts(ln)
+    if ln.get("summary"):
+        out.append(f"[LinkedIn] About: {ln['summary'][:600]}")
+    if ln.get("experience"):
+        out.append("[LinkedIn] Work experience (most recent first):")
+        for job in ln["experience"][:8]:
+            detail = f" {job['description'][:260]}" if job.get("description") else ""
+            out.append(f"- {job['title']} at {job['company']} ({job['start']} - {job['end']}).{detail}")
+    for label, key in (("Education", "education"),):
+        if ln.get(key):
+            out.append(f"[LinkedIn] {label}: " + "; ".join(f"{e['school']} ({e['detail']})" for e in ln[key][:4]))
+    for label, key in (("Certifications", "certifications"), ("Languages spoken", "languages"), ("Honors and awards", "honors")):
+        if ln.get(key):
+            out.append(f"[LinkedIn] {label}: " + "; ".join(ln[key][:8]))
+    if ln.get("projects"):
+        out.append("[LinkedIn] Projects: " + "; ".join(p["title"] for p in ln["projects"][:6]))
+    return out
+
+
 def build_facts(query_type: str, question: str, profile: dict) -> str:
     owner, gh, stats, repos = profile["owner"], profile["github"], profile["stats"], profile["repositories"]
+    ln = profile.get("linkedin")
     name = owner.get("short_name") or gh["username"]
     lowered = question.lower()
     links = [f"GitHub: {gh['url']}"] + ([f"LinkedIn: {owner['linkedin']}"] if owner.get("linkedin") else [])
@@ -151,6 +242,13 @@ def build_facts(query_type: str, question: str, profile: dict) -> str:
         lines += links + [f"Followers: {gh['followers']}. Following: {gh['following']}."]
         if gh.get("organizations"):
             lines.append("Organizations: " + ", ".join(o["name"] for o in gh["organizations"]))
+        if ln:
+            lines = [f"[GitHub] {l}" for l in lines] + _linkedin_profile_facts(ln) + _difference_facts(profile)
+    elif query_type == "career":
+        github = [f"[GitHub] {k}: {v}" for k, v in (("Bio", gh.get("bio")), ("Company", gh.get("company")), ("Location", gh.get("location"))) if v]
+        lines += (github if ln else [f"{k}: {v}" for k, v in (("Bio", gh.get("bio")), ("Company", gh.get("company")), ("Location", gh.get("location"))) if v])
+        if ln:
+            lines += _linkedin_career_facts(ln) + _difference_facts(profile)
     elif query_type == "statistics":
         lines += [f"Original repositories: {stats['repositories']} (forks and archived repositories are not counted)", f"Total stars: {stats['total_stars']}",
                   f"Followers: {gh['followers']}. Following: {gh['following']}.", "Main languages (share of code across repositories): " + ", ".join(stats["top_languages"])]  # fmt: skip
@@ -162,16 +260,21 @@ def build_facts(query_type: str, question: str, profile: dict) -> str:
     elif query_type == "technology_skills":
         wanted = technologies_in_question(question)
         names = {find_technology(w).name for w in wanted if find_technology(w)} | set(wanted)
+        tag = "[GitHub] " if ln else ""
         for skill in profile["skills"]:
             if skill["name"] in names:
-                lines.append(f"- {skill['name']} ({skill['category']}): strongest evidence level '{skill['level']}'; appears in: {', '.join(skill['repositories'])}")
-        found = {s["name"] for s in profile["skills"]}
+                lines.append(f"{tag}- {skill['name']} ({skill['category']}): strongest evidence level '{skill['level']}'; appears in: {', '.join(skill['repositories'])}")
+        listed = {s["name"]: s["how"] for s in (ln or {}).get("skills", [])}
+        lines += [f"[LinkedIn] - {n}: listed on LinkedIn" + ("" if listed[n] == "top_skills" else " (mentioned in role descriptions)") for n in sorted(names) if n in listed]
+        found = {s["name"] for s in profile["skills"]} | set(listed)
         absent = sorted(names - found)
         if absent and not (names & found):
             lines.append("UNKNOWN_TECHNOLOGY: " + ", ".join(absent))  # handled without the model, see Retriever.retrieve
         if not names:  # a general "what is the tech stack" question
             top = [s for s in profile["skills"] if s["level"] == "described_as_used"][:20]
-            lines.append("Technologies the repositories describe as used: " + ", ".join(f"{s['name']} ({len(s['repositories'])} repos)" for s in top))
+            lines.append(f"{'[GitHub] ' if ln else ''}Technologies the repositories describe as used: " + ", ".join(f"{s['name']} ({len(s['repositories'])} repos)" for s in top))
+            if ln and ln.get("top_skills"):
+                lines.append("[LinkedIn] Top skills listed: " + ", ".join(ln["top_skills"]))
     elif query_type == "project_discovery":
         recent = sorted(repos, key=lambda r: (r["stars"], r.get("pushed_at") or ""), reverse=True)[:5]  # a short list, not every repository
         lines += [_repo_facts(r) for r in recent]
@@ -198,20 +301,23 @@ class Retriever:
             location = ((profile.get("github") or {}).get("location") or "").strip()
             # Answered from the data, no model call. With no location on the GitHub profile, send them to the contact links.
             return Retrieved("location", location, []) if location else Retrieved("unknown", "", [])
+        if CONTACT.search(question) and (about_owner or not KNOWLEDGE_QUESTION.search(question)) and not names_a_repo(question, repo_names):
+            return Retrieved("contact", "", [])  # the owner's own contact details, listed from code
         if KNOWLEDGE_QUESTION.search(question) and not ABOUT_DEVELOPER.search(question) and not (owner_name and owner_name in question.lower()) and not names_a_repo(question, repo_names):
             return Retrieved("off_topic", "", [])
         if NEGATIVE.search(question) or OPINION.search(question):
             return Retrieved("highlights", "", [])
         if PERSONAL.search(question):
             return Retrieved("unknown", "", [])
-        query_type, confident = classify(question, repo_names)
+        has_linkedin = bool(profile.get("linkedin"))
+        query_type, confident = classify(question, repo_names, has_linkedin)
         about_the_person = query_type == "profile" and confident  # judged on what was typed, before any history is borrowed
         search_text = question
         if history and (len(question.split()) <= 6 or query_type == "general"):
             previous = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
             search_text = f"{previous} {question}".strip()  # a short follow-up borrows the previous question
             if not confident:
-                query_type, confident = classify(search_text, repo_names)
+                query_type, confident = classify(search_text, repo_names, has_linkedin)
         if self.llm is not None:
             # A cheap check on EVERY question: naming a technology ("java") or a repository does not by itself
             # make a question about the developer.
@@ -226,6 +332,8 @@ class Retriever:
             if not confident:
                 query_type = label
 
+        if query_type == "technology_skills" and (reply := skill_sources_reply(search_text, profile)):
+            return Retrieved("skills_sources", reply, [])  # LinkedIn has something to say: a fixed answer naming each source
         facts = build_facts(query_type, search_text, profile)
         where = None
         named = named_repos(search_text, repo_names)
@@ -236,8 +344,14 @@ class Retriever:
             if not any(h for t in absent.split(",") for h in self.store.keyword(t.strip(), 3) if not hidden(h)):
                 return Retrieved("unknown_technology", absent, [])
             facts = "\n".join(l for l in facts.split("\n") if not l.startswith("UNKNOWN_TECHNOLOGY:"))
-        hits = [h for h in self.store.search(self.embedder.embed_query(search_text), 3 if query_type in ("project_discovery", "technology_skills") else self.settings.top_k, where) if not hidden(h)]
+        vector = self.embedder.embed_query(search_text)
+        hits = [h for h in self.store.search(vector, 3 if query_type in ("project_discovery", "technology_skills") else self.settings.top_k, where) if not hidden(h)]
         seen = {h["id"] for h in hits}
+        if query_type == "career" and has_linkedin:
+            for hit in self.store.search(vector, 4, {"source": "linkedin"}):  # GitHub chunks must not crowd the career history out
+                if hit["id"] not in seen:
+                    seen.add(hit["id"])
+                    hits.append(hit)
         terms = [t for t in technologies_in_question(search_text)] + named
         keyword = 0
         for term in terms:
@@ -252,6 +366,8 @@ class Retriever:
         favour = {"project_discovery": "repository_summary", "repository": "repository_summary", "profile": "profile_readme"}.get(query_type)
         for hit in hits:
             if favour and hit["meta"].get("doc_type") in (favour, "profile_summary" if query_type == "profile" else favour):
+                hit["score"] += 0.08
+            if query_type == "career" and hit["meta"].get("source") == "linkedin":
                 hit["score"] += 0.08
         hits.sort(key=lambda h: -h["score"])
         return Retrieved(query_type, facts, hits, max((h["score"] for h in hits), default=0.0), keyword)

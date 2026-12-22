@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from app.chat import ChatService, NotReady
 from app.config import get_settings
 from app.embeddings import Embedder
-from app.knowledge.store import read_profile
+from app.knowledge.store import INDEX_SCHEMA, read_profile
 from app.llm import LLMUnavailable, OllamaLLM
 from app.public import public_profile
 from app.retrieval import Retriever
@@ -43,7 +43,7 @@ def error(status: int, code: str, message: str) -> JSONResponse:
 
 def public_sources(sources: list[dict]) -> list[dict]:
     """Only what a visitor needs to open a repository. Internal labels (document type, section, query type) stay inside."""
-    return [{"name": s.get("repository") or "GitHub profile", "url": s.get("url")} for s in sources]
+    return [{"name": s.get("repository") or ("LinkedIn profile" if s.get("source") == "linkedin" else "GitHub profile"), "url": s.get("url")} for s in sources]
 
 
 @asynccontextmanager
@@ -116,6 +116,8 @@ def health(request: Request):
         problems.append("profile.json is missing")
     if not store.count():
         problems.append("the vector index is empty")
+    if profile and (profile.get("embedding") or {}).get("schema") != INDEX_SCHEMA:
+        problems.append("the index is from an older version: run python3 start.py --build-only")
     if llm["status"] != "ok":
         problems.append(f"language model: {llm.get('detail') or llm['status']}")
     if problems:

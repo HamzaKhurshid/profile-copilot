@@ -8,6 +8,8 @@ With --yes, or when no terminal is attached, nothing is asked: --username is req
 A token can be given with --token or the GITHUB_TOKEN environment variable; only an interactive run saves one to .env.
 Standard library only, so it runs before anything is installed."""
 
+from __future__ import annotations
+
 import argparse
 import getpass
 import json
@@ -17,7 +19,7 @@ import sys
 import urllib.error
 import urllib.request
 
-from common import DATA, SETTINGS, ask, is_interactive, read_env, write_env
+from common import DATA, SETTINGS, ask, is_interactive, read_env, resolve_pdf_path, write_env
 
 API = "https://api.github.com"
 USERNAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
@@ -38,7 +40,32 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--short-name", help="name the assistant uses (default: first name)")
     group.add_argument("--pronoun", choices=("he", "she", "they"), help="pronouns the assistant uses (default: they)")
     group.add_argument("--linkedin", help="LinkedIn link (default: the one on the GitHub profile, if any)")
+    group.add_argument("--linkedin-pdf", nargs="?", const="", help="full path to your LinkedIn profile saved as PDF (LinkedIn: More > Save to PDF); adds LinkedIn answers")
     group.add_argument("--token", help="GitHub token (or set GITHUB_TOKEN); raises GitHub's limit from 60 to 5,000 requests an hour")
+
+
+def ask_pdf(given: str | None, interactive: bool):
+    """The saved LinkedIn PDF: from --linkedin-pdf, or asked for. The exact full path is needed; dragging the file into the
+    terminal pastes it. A wrong path gets one plain message and one retry; Enter skips."""
+    if given:
+        path, problem = resolve_pdf_path(given)
+        if path is None:
+            sys.exit(f"--linkedin-pdf: {problem}")
+        return path
+    if not interactive:
+        return None
+    print("\nOptional: let the assistant also answer from your LinkedIn career details (jobs, education, skills, contact).")
+    print("The link above is only a link. Your career details are read from a PDF copy of your profile:")
+    print("on LinkedIn open your profile, choose More > Save to PDF, then give the full path of the downloaded file.")
+    for attempt in range(2):
+        raw = ask("Path of the saved LinkedIn PDF, e.g. /Users/you/Downloads/Profile.pdf (Enter to skip)", "", True)
+        if not raw:
+            return None
+        path, problem = resolve_pdf_path(raw)
+        if path:
+            return path
+        print(f"  {problem}" + (" Try once more, or press Enter to skip." if attempt == 0 else " Skipped; add it later with: python3 start.py --linkedin-pdf <path>"))
+    return None
 
 
 def run(args: argparse.Namespace, assume_yes: bool = False) -> dict:
@@ -104,13 +131,15 @@ def run(args: argparse.Namespace, assume_yes: bool = False) -> dict:
             for account in github_get(f"/users/{user['login']}/social_accounts", token):
                 if "linkedin.com" in account.get("url", ""):
                     linkedin = account["url"]
-                    print(f"  Your GitHub profile already links LinkedIn: {linkedin}")
+                    print(f"  Your GitHub profile already links your LinkedIn page: {linkedin}")
         except (urllib.error.HTTPError, OSError):
             pass
     if not linkedin:
         linkedin = ask("Your LinkedIn profile link (press Enter to skip)", "", interactive)
     if linkedin and not linkedin.startswith("http"):
         linkedin = "https://" + linkedin
+
+    pdf = ask_pdf(args.linkedin_pdf, interactive)
 
     if interactive and not token:
         print("\nA GitHub token is optional. Without one GitHub allows 60 requests an hour, which is enough for a first run.")
@@ -121,6 +150,8 @@ def run(args: argparse.Namespace, assume_yes: bool = False) -> dict:
             print("  Saved to .env (readable only by you).")
 
     owner = {"github_username": user["login"], "name": full_name, "short_name": short_name, "pronoun": pronoun, "linkedin": linkedin}
+    if pdf:
+        owner["linkedin_pdf"] = str(pdf)
     DATA.mkdir(exist_ok=True)
     SETTINGS.write_text(json.dumps(owner, indent=2))
     print("Saved the answers to backend/data/settings.json.")

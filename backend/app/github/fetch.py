@@ -63,6 +63,7 @@ class Profile:
     public_repos: int
     created_at: str | None
     organizations: list[dict] = field(default_factory=list)
+    email: str | None = None  # only if the owner made it public on GitHub
 
 
 def fetch_profile(client: GitHubClient, username: str) -> Profile:
@@ -74,6 +75,7 @@ def fetch_profile(client: GitHubClient, username: str) -> Profile:
         url=body["html_url"], followers=body.get("followers", 0), following=body.get("following", 0),
         public_repos=body.get("public_repos", 0), created_at=body.get("created_at"),
         organizations=[{"name": o["login"], "url": f"https://github.com/{o['login']}"} for o in (orgs.json() if orgs else [])],
+        email=body.get("email") or None,
     )  # fmt: skip
 
 

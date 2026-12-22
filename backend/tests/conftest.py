@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from app import main
 
 PROFILE = {
+    "embedding": {"schema": 2},
     "owner": {"short_name": "Steve", "name": "Steve Example", "pronoun": "he", "linkedin": ""},
     "github": {"username": "steve", "name": "Steve", "url": "https://github.com/steve"},
     "repositories": [{"name": "Alpha-Tools"}, {"name": "Beta"}],

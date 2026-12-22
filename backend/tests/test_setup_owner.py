@@ -32,3 +32,36 @@ def test_flags_fill_every_answer_and_nothing_is_asked(tmp_path, monkeypatch):
     owner = setup_owner.run(parse("--username", "octocat", "--pronoun", "she", "--linkedin", "linkedin.com/in/octo"), assume_yes=True)
     assert owner == {"github_username": "octocat", "name": "The Octocat", "short_name": "The", "pronoun": "she", "linkedin": "https://linkedin.com/in/octo"}
     assert (tmp_path / "settings.json").exists()
+
+
+def test_the_linkedin_pdf_path_is_checked_and_saved(tmp_path, monkeypatch):
+    pdf = tmp_path / "My Profile.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake")
+    monkeypatch.setattr(setup_owner, "DATA", tmp_path)
+    monkeypatch.setattr(setup_owner, "SETTINGS", tmp_path / "settings.json")
+    monkeypatch.setattr(setup_owner, "read_env", lambda: {})
+    monkeypatch.setattr(setup_owner, "github_get", lambda path, token="": {"login": "octocat", "name": "The Octocat", "public_repos": 8})
+    owner = setup_owner.run(parse("--username", "octocat", "--pronoun", "she", "--linkedin", "https://linkedin.com/in/o", "--linkedin-pdf", f"'{tmp_path}/My\\ Profile.pdf'".replace("\\ ", " ")), assume_yes=True)
+    assert owner["linkedin_pdf"] == str(pdf.resolve())
+
+
+@pytest.mark.parametrize("bad", ["/no/such/file.pdf", "{tmp}", "{tmp}/notes.txt"])
+def test_a_wrong_pdf_path_is_refused_with_a_plain_message(tmp_path, bad):
+    (tmp_path / "notes.txt").write_text("hello")
+    with pytest.raises(SystemExit) as stop:
+        setup_owner.ask_pdf(bad.format(tmp=tmp_path), False)
+    assert "--linkedin-pdf" in str(stop.value)
+
+
+def test_the_interactive_question_gives_one_retry_then_skips(tmp_path, monkeypatch, capsys):
+    answers = iter(["/nope.pdf", "/still-nope.pdf"])
+    monkeypatch.setattr("builtins.input", lambda *_: next(answers))
+    assert setup_owner.ask_pdf(None, True) is None
+    out = capsys.readouterr().out
+    assert "No file at /nope.pdf." in out and "Skipped" in out
+
+
+def test_enter_skips_the_question(monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda *_: "")
+    assert setup_owner.ask_pdf(None, True) is None
+    assert setup_owner.ask_pdf(None, False) is None  # no terminal: nothing is asked

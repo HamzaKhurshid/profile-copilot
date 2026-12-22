@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 
 from app.config import PROFILE_FILE
 
+INDEX_SCHEMA = 2  # bump when the index format changes; an older index is rebuilt once. Keep equal to scripts/common.py
+
 
 def read_profile() -> dict | None:
     try:

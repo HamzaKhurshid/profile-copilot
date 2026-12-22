@@ -6,6 +6,7 @@ from chromadb.config import Settings as ChromaSettings
 from app.config import CHROMA_DIR
 
 COLLECTION = "portfolio_knowledge"
+SOURCES = ("github", "linkedin")  # every chunk says where it came from; there is no default
 
 
 class VectorStore:
@@ -21,6 +22,9 @@ class VectorStore:
         return set(self.collection.get(include=[])["ids"])
 
     def add(self, ids: list[str], vectors: list[list[float]], texts: list[str], metadatas: list[dict]) -> None:
+        for meta in metadatas:
+            if meta.get("source") not in SOURCES:
+                raise ValueError(f"Every chunk needs a source label {SOURCES}, got {meta.get('source')!r}")
         for start in range(0, len(ids), 200):
             end = start + 200
             self.collection.upsert(ids=ids[start:end], embeddings=vectors[start:end], documents=texts[start:end], metadatas=metadatas[start:end])
@@ -32,6 +36,9 @@ class VectorStore:
     def repo_ids(self) -> set[int]:
         """Every repository id that has chunks stored (-1 is the profile itself)."""
         return {m["repo_id"] for m in self.collection.get(include=["metadatas"])["metadatas"]}
+
+    def ids_for_repo(self, repo_id: int) -> set[str]:
+        return set(self.collection.get(where={"repo_id": repo_id}, include=[])["ids"])
 
     def delete_repository(self, repo_id: int) -> None:
         self.collection.delete(where={"repo_id": repo_id})

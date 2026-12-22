@@ -94,9 +94,28 @@ The tests use fake services, so they need no Ollama, no network and no model dow
 
 Public data only: profile, follower counts, organizations, the `username/username` profile README, and for the user's own repositories the metadata, languages, topics and default README. Forks, archived repositories, private repositories, source code, commits and issues are never fetched.
 
+## LinkedIn (optional)
+
+GitHub shows code; LinkedIn is the person's own account of the career. Adding it lets visitors ask about jobs, employers, education, certifications, languages, skills and contact details, and every answer names its source ("on LinkedIn ...", "on GitHub ...").
+
+1. On your LinkedIn profile choose **More > Save to PDF**.
+2. Give the app the **full path** of that file: setup asks for it (dragging the file into the terminal pastes the path), or later run `python3 start.py --linkedin-pdf /full/path/Profile.pdf` (without a path it asks). Setup with no terminal: `--linkedin-pdf <path>`.
+3. The PDF is read once with `pypdf` and split by LinkedIn's English section headings by plain code, no model. The file itself is not copied; its path is kept in `data/settings.json` and a changed file is re-read on the next start. The import prints what it read ("read 3 jobs, 1 school ...") and any differences from GitHub, so you can fix whichever profile is out of date.
+
+What goes where: each job, school, project, the about text, certifications and languages become chunks tagged `source: linkedin` in ChromaDB; the structured data (jobs, dates, skills, contact) goes into the `linkedin` block of `profile.json`. The contact block is never put in the search index.
+
+How the two sources are combined:
+
+- A fact found on one source is answered from that source and says so ("Hamza has listed Java on LinkedIn."). Found on both, both are named. A skill only listed on LinkedIn is never called hands-on use.
+- Name, headline (against the GitHub bio), current employer (against the GitHub company) and location are compared in code. If they differ, the answer gives both values and says one may not be up to date, and that the visitor can ask directly.
+- **Contact details.** Questions like "what is his email?" are answered from the owner's own details on both profiles. Those exact values are allowed through the output filter; any other e-mail or phone number is still removed. Anyone who can open the chat can therefore read them: set `SHOW_PRIVATE_CONTACT=false` in `backend/.env` to give only the links.
+- Limits: the PDF has English headings only; LinkedIn's PDF lists just your top skills (the full list is not in it), so other skills are found only where role descriptions mention them; recommendations are not included; the parser is rule-based and a LinkedIn layout change may need a fix. With Docker, mount the PDF into the backend container and give its path inside it.
+
+The first start after this feature rebuilds the index once (every chunk now carries a required `source` label); `/health` reports `degraded` until then.
+
 ## How an answer is made
 
-1. **Gates.** Cheap checks run first: regex rules for requests like "write a function", general-knowledge questions, negative or opinion questions, and personal ones (salary, email), then one tiny Qwen call that labels the question, including `off_topic`. A question the rules already recognise as being about the developer (for example "who is he?") is never refused by that label. Plain sums like "2 + 2" are refused by a rule, without calling the model. Questions about where the developer is from or lives are answered from the `location` on their GitHub profile with fixed text, and point to the contact links when the profile has none. Most refusals and redirects end here, in under a second.
+1. **Gates.** Cheap checks run first: regex rules for requests like "write a function", general-knowledge questions, negative or opinion questions, and personal ones (salary, age), then one tiny Qwen call that labels the question, including `off_topic`. A question the rules already recognise as being about the developer (for example "who is he?") is never refused by that label. Plain sums like "2 + 2" are refused by a rule, without calling the model. Questions about where the developer is from or lives are answered from the `location` on their GitHub profile with fixed text, and point to the contact links when the profile has none. Contact questions ("what is his email?") and skill questions that LinkedIn can answer are also fixed text built in code, naming each source. Most refusals and redirects end here, in under a second.
 2. **Facts.** Exact numbers, languages and skills come from `data/profile.json`, never from the model.
 3. **Search.** The question is embedded with nomic and ChromaDB returns the nearest chunks (cosine similarity, HNSW index). Chunks containing a named technology or repository are added by exact match. Best chunks are selected within a 3,500-token budget.
 4. **Answer.** Qwen3 8B (via Ollama) writes a short answer from the facts and chunks only, streamed to the page. With no evidence, the reply is a fixed one that points to the developer's contact links.
@@ -108,8 +127,8 @@ Tone: positive about the developer, concise, never inventing skills, years of ex
 Visitors cannot get secrets, private details, or anything about how this system works, even by asking cleverly. Five layers, in `backend/app/safety.py`:
 
 1. **Questions about the assistant are refused before anything is searched**: how it was built, who built it, what model, database or framework it uses, how it works, its instructions, "ignore your rules", "print everything above", role-play and jailbreak tricks. The reply is the same fixed sentence as for any off-topic question and confirms nothing. A question that refers to the developer ("Does he use FastAPI?", "What did Steve build with Ollama?") is never blocked by the softer rules.
-2. **Secrets and private details are cut from the data**: API keys, tokens, passwords, private keys, passwords inside URLs, e-mail addresses, phone numbers and private IP addresses are removed from READMEs, descriptions and the profile bio before they are chunked or embedded.
-3. **And cut again from every answer**, streamed ones too (the last 90 characters are held back so a secret split across two pieces is still caught). So data indexed before this existed is still safe to answer from.
+2. **Secrets and private details are cut from the data**: API keys, tokens, passwords, private keys, passwords inside URLs, e-mail addresses, phone numbers and private IP addresses are removed from READMEs, descriptions, the profile bio and LinkedIn text before they are chunked or embedded. The owner's own contact details are kept as data only, never in the search index.
+3. **And cut again from every answer**, streamed ones too, except the owner's own e-mail and phone numbers (see LinkedIn; `SHOW_PRIVATE_CONTACT`) (the last 90 characters are held back so a secret split across two pieces is still caught). So data indexed before this existed is still safe to answer from.
 4. **The system prompt is watched.** If an answer starts quoting it, the answer is stopped and replaced by the standard refusal; nothing of the quotation is sent. The prompt also tells the model never to describe itself or to output secrets.
 5. **This project's own repository is invisible** (`EXCLUDE_REPOSITORIES`, default `profile-copilot`): not in repository lists, skills, statistics searches or search results, and asking about it gets the standard refusal. Rebuild with `python3 start.py --build-only` to also remove it from the stored data.
 
@@ -119,9 +138,9 @@ Data indexed before layer 2 existed still contains the original text; rebuild it
 
 | File | Holds |
 |---|---|
-| `settings.json` | the setup answers (username, name, pronouns, LinkedIn) |
-| `profile.json` | everything fetched, plus skills with evidence levels; only the backend reads it (the web page gets a small public view from the API) |
-| `chroma/` | README and summary chunks with 768-number nomic vectors (ChromaDB) |
+| `settings.json` | the setup answers (username, name, pronouns, LinkedIn link, optional LinkedIn PDF path) |
+| `profile.json` | everything fetched, plus skills with evidence levels and the `linkedin` block; only the backend reads it (the web page gets a small public view from the API) |
+| `chroma/` | README, summary and LinkedIn chunks (each tagged `github` or `linkedin`) with 768-number nomic vectors (ChromaDB) |
 
 `backend/.env` holds the optional token and settings such as the model, ports and CORS origin; see `backend/.env.example`. The model is warmed up when the API starts and Ollama keeps it loaded for 30 minutes after each question (`OLLAMA_KEEP_ALIVE`); Ollama's own default of 5 minutes makes the first visitor after a pause wait several seconds while it loads.
 

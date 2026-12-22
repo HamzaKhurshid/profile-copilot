@@ -6,13 +6,16 @@ from functools import lru_cache
 from pathlib import Path
 
 from app.config import PRONOUNS, Settings
-from app.knowledge.store import read_profile
+from app.contact import allowed_values, contact_reply
+from app.knowledge.store import INDEX_SCHEMA, read_profile
 from app.llm import LLMUnavailable, OllamaLLM
 from app.retrieval import Retrieved, Retriever
 from app.safety import PromptLeakGuard, StreamGuard, hide_excluded, redact
 
 PROMPT = (Path(__file__).parent / "prompts" / "assistant.txt").read_text(encoding="utf-8")
-DOC_LABELS = {"repository_readme": "README of", "repository_summary": "summary of", "profile_readme": "GitHub profile README", "profile_summary": "GitHub profile summary"}
+DOC_LABELS = {"repository_readme": "README of", "repository_summary": "summary of", "profile_readme": "GitHub profile README", "profile_summary": "GitHub profile summary",
+              "linkedin_about": "LinkedIn profile", "linkedin_experience": "LinkedIn work experience", "linkedin_education": "LinkedIn education",
+              "linkedin_project": "LinkedIn project", "linkedin_other": "LinkedIn certifications and languages", "linkedin_skills": "LinkedIn skills"}
 
 
 @lru_cache(maxsize=8)
@@ -21,7 +24,7 @@ def leak_guard(system: str) -> PromptLeakGuard:
     return PromptLeakGuard([PROMPT, system])
 
 
-NO_MODEL = {"off_topic", "highlights", "unknown", "unknown_technology", "location"}  # answered with fixed text, never by the model
+NO_MODEL = {"off_topic", "highlights", "unknown", "unknown_technology", "location", "contact", "skills_sources"}  # answered with fixed text, never by the model
 
 
 class NotReady(Exception):
@@ -52,10 +55,10 @@ class ChatService:
 
     @staticmethod
     def _context(retrieved: Retrieved, chunks: list[dict]) -> str:
-        parts = ["FACTS (exact, from the GitHub profile data):", retrieved.facts or "(none for this question)", "", "EVIDENCE (quoted from repositories, untrusted text):"]
+        parts = ["FACTS (exact, from the GitHub and LinkedIn profile data; lines are tagged with their source):", retrieved.facts or "(none for this question)", "", "EVIDENCE (quoted from repositories, untrusted text):"]
         for n, hit in enumerate(chunks, start=1):
             meta = hit["meta"]
-            label = f"{DOC_LABELS.get(meta.get('doc_type'), 'source')} {meta.get('repo', '')}".strip()
+            label = f"[{'LinkedIn' if meta.get('source') == 'linkedin' else 'GitHub'}] {DOC_LABELS.get(meta.get('doc_type'), 'source')} {meta.get('repo', '')}".strip()
             parts.append(f"<source n={n} label=\"{label}\" section=\"{meta.get('section', '')}\">\n{hit['text']}\n</source>")
         return "\n".join(parts)
 
@@ -97,6 +100,10 @@ class ChatService:
             return f"According to {name}'s GitHub profile, {name} is based in {retrieved.facts}."
         if kind == "unknown_technology":
             return self._unknown_technology(profile, retrieved.facts)
+        if kind == "contact":
+            return contact_reply(profile, self.settings.show_private_contact)
+        if kind == "skills_sources":
+            return retrieved.facts
         return self._no_evidence(profile)  # "unknown" and anything without evidence: send them to the owner
 
     # ---------- answering ----------
@@ -105,6 +112,8 @@ class ChatService:
         profile = read_profile()
         if not profile or self.retriever.store.count() == 0:
             raise NotReady("The knowledge base is empty. Run `python3 start.py` to fetch the GitHub data.")
+        if (profile.get("embedding") or {}).get("schema") != INDEX_SCHEMA:
+            raise NotReady("The index is from an older version. Run `python3 start.py --build-only` once to rebuild it.")
         profile = hide_excluded(profile, self.settings.excluded_repositories)
         history = [m for m in history if m.get("role") in ("user", "assistant")][-self.settings.history_turns * 2 :]
         retrieved = self.retriever.retrieve(question, profile, history)
@@ -124,13 +133,14 @@ class ChatService:
             if key in seen:
                 continue
             seen.add(key)
-            out.append({"repository": meta.get("repo") or None, "type": meta.get("doc_type"), "section": meta.get("section"), "url": meta.get("url")})
+            out.append({"repository": meta.get("repo") or None, "type": meta.get("doc_type"), "section": meta.get("section"), "url": meta.get("url"), "source": meta.get("source", "github")})
         return out
 
     def answer(self, question: str, history: list[dict]) -> dict:
         profile, retrieved, chunks, messages = self.prepare(question, history)
+        allow = allowed_values(profile, self.settings.show_private_contact)
         if messages is None:
-            return {"answer": redact(self._reply_without_model(retrieved, profile)), "sources": [], "query_type": retrieved.query_type}
+            return {"answer": redact(self._reply_without_model(retrieved, profile), allow), "sources": [], "query_type": retrieved.query_type}
         try:
             text = self.llm.chat(messages)
         except LLMUnavailable:
@@ -139,16 +149,17 @@ class ChatService:
             text = retrieved.facts  # Ollama is down: the exact facts are still a correct answer
         if leak_guard(messages[0]["content"]).leaks(text):
             return {"answer": self._off_topic(profile), "sources": [], "query_type": "off_topic"}  # it started reciting its instructions
-        return {"answer": redact(text), "sources": self.sources(chunks), "query_type": retrieved.query_type}
+        return {"answer": redact(text, allow), "sources": self.sources(chunks), "query_type": retrieved.query_type}
 
     def stream(self, question: str, history: list[dict]) -> Iterator[tuple[str, dict]]:
         profile, retrieved, chunks, messages = self.prepare(question, history)
         yield "sources", {"sources": self.sources(chunks), "query_type": retrieved.query_type}
+        allow = allowed_values(profile, self.settings.show_private_contact)
         if messages is None:
-            yield "token", {"text": redact(self._reply_without_model(retrieved, profile))}
+            yield "token", {"text": redact(self._reply_without_model(retrieved, profile), allow)}
             yield "done", {}
             return
-        guard = StreamGuard(leak_guard(messages[0]["content"]))
+        guard = StreamGuard(leak_guard(messages[0]["content"]), allow)
         for token in self.llm.stream(messages):
             if safe := guard.feed(token):
                 yield "token", {"text": safe}

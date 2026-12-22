@@ -42,16 +42,29 @@ PHONE_PATTERNS = [
 PRIVATE_IP = re.compile(r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b")
 
 
-def redact(text: str) -> str:
-    """Replace secrets, e-mail addresses, phone numbers and private IP addresses with '[removed]'."""
+def redact(text: str, allow: Iterable[str] = ()) -> str:
+    """Replace secrets, e-mail addresses, phone numbers and private IP addresses with '[removed]'.
+    `allow` lists the owner's own e-mail addresses and phone numbers: exactly those survive (the owner chose to publish
+    them); every other address or number is still removed. Secrets are never allowed."""
     if not text:
         return text
+    kept = {}
+    values = {a.strip() for a in allow if a and (EMAIL.fullmatch(a.strip()) or re.fullmatch(r"\+?[\d\s().-]{7,}", a.strip()))}  # only e-mail addresses and phone numbers can be allowed
+    for n, value in enumerate(sorted(values, key=len, reverse=True)):
+        marker = f"\x00{n}\x00"
+        pattern = re.compile(re.escape(value), re.I)
+        if pattern.search(text):
+            kept[marker] = value
+            text = pattern.sub(marker, text)
     for pattern, replacement in SECRET_PATTERNS:
         text = pattern.sub(replacement, text)
     text = EMAIL.sub(REDACTED, text)
     for pattern in PHONE_PATTERNS:
         text = pattern.sub(REDACTED, text)
-    return PRIVATE_IP.sub(REDACTED, text)
+    text = PRIVATE_IP.sub(REDACTED, text)
+    for marker, value in kept.items():
+        text = text.replace(marker, value)
+    return text
 
 
 # ------------------------------------------------------------------ 2. questions about the assistant itself
@@ -135,13 +148,13 @@ class StreamGuard:
 
     HOLD = 90  # longer than the longest thing we look for that can be split (WINDOW, an e-mail, a token)
 
-    def __init__(self, leak_guard: PromptLeakGuard):
-        self.leak_guard, self.pending, self.blocked = leak_guard, "", False
+    def __init__(self, leak_guard: PromptLeakGuard, allow: Iterable[str] = ()):
+        self.leak_guard, self.pending, self.blocked, self.allow = leak_guard, "", False, tuple(allow)
 
     def feed(self, piece: str) -> str:
         if self.blocked:
             return ""
-        self.pending = redact(self.pending + piece)
+        self.pending = redact(self.pending + piece, self.allow)
         if self.leak_guard.leaks(self.pending):
             self.blocked, self.pending = True, ""
             return ""
@@ -153,7 +166,7 @@ class StreamGuard:
     def finish(self) -> str:
         if self.blocked:
             return ""
-        out, self.pending = redact(self.pending), ""
+        out, self.pending = redact(self.pending, self.allow), ""
         return "" if self.leak_guard.leaks(out) else out
 
 

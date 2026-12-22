@@ -208,6 +208,7 @@ def test_stream_stops_when_the_model_recites_the_prompt_and_sends_none_of_it():
 # ---------------------------------------------------------------- repositories the assistant must not know
 
 PROFILE = {
+    "embedding": {"schema": 2},
     "owner": {"short_name": "Steve", "github_username": "steve", "pronoun": "he", "linkedin": ""},
     "github": {"username": "steve", "name": "Steve", "url": "https://github.com/steve", "followers": 3, "following": 1, "location": None, "organizations": []},
     "stats": {"repositories": 2, "total_stars": 0, "top_languages": ["Python (100%)"], "top_repositories": []},

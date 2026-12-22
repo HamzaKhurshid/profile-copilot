@@ -7,6 +7,7 @@
     python3 start.py --build-only fetch and index GitHub again (changed repositories only), start nothing
     python3 start.py --prepare    do everything up to starting the API (what the root start.py uses), start nothing
     python3 start.py --serve      only start the API; fails with a clear message if it was never set up
+    python3 start.py --linkedin-pdf [PATH]  add or replace the LinkedIn profile PDF (asks for the full path if none given)
     python3 start.py --reset      delete everything in data/ (asks first); keeps .env (token), the code and the venv
     python3 start.py --yes        never ask a question: take defaults (needs --username on a first run)
 
@@ -28,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts"))
 import setup_owner  # noqa: E402
-from common import BACKEND, DATA, SETTINGS, ask, is_interactive, merged_env  # noqa: E402
+from common import BACKEND, DATA, INDEX_SCHEMA, SETTINGS, ask, is_interactive, merged_env, resolve_pdf_path  # noqa: E402
 
 VENV = BACKEND / ".venv"
 VENV_PY = VENV / "bin" / "python"
@@ -124,15 +125,45 @@ def reset(assume_yes: bool) -> int:
     return 0
 
 
+def set_linkedin_pdf(given: str, interactive: bool) -> bool:
+    """Save the path of the LinkedIn PDF in settings.json (asking for it when not given). True when it changed."""
+    path = None
+    for attempt in range(2):
+        raw = given if given and attempt == 0 else ask("Path of the saved LinkedIn PDF, e.g. /Users/you/Downloads/Profile.pdf (Enter to cancel)", "", interactive)
+        if not raw:
+            return False
+        path, problem = resolve_pdf_path(raw)
+        if path:
+            break
+        print(problem)
+    if not path:
+        return False
+    settings = json.loads(SETTINGS.read_text())
+    settings["linkedin_pdf"] = str(path)
+    SETTINGS.write_text(json.dumps(settings, indent=2))
+    print(f"Saved {path}. It is read on the next build.")
+    return True
+
+
+def index_is_old() -> bool:
+    """data/profile.json from before every chunk carried a source label: rebuild it once."""
+    try:
+        return (json.loads((DATA / "profile.json").read_text()).get("embedding") or {}).get("schema") != INDEX_SCHEMA
+    except (OSError, ValueError):
+        return False
+
+
 def prepare(args: argparse.Namespace) -> int:
     """Everything except serving: the owner's answers, the venv, Ollama, and the fetched data."""
     interactive = is_interactive(args.yes)
     first_run = not SETTINGS.exists()
     if first_run:
         setup_owner.run(args, args.yes)
+    elif args.linkedin_pdf is not None and set_linkedin_pdf(args.linkedin_pdf, interactive):
+        args.build_only = True  # read the new PDF now
     ensure_venv()
     ollama_ready(interactive)
-    if first_run or args.build_only or not (DATA / "profile.json").exists():
+    if first_run or args.build_only or index_is_old() or not (DATA / "profile.json").exists():
         print("\nFetching from GitHub and building the knowledge base...\n")
         return subprocess.run([str(VENV_PY), "-m", "app.refresh"], cwd=BACKEND, env=merged_env()).returncode
     return 0

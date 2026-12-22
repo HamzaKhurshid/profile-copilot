@@ -8,6 +8,7 @@ from app import chat as chat_module
 from app.retrieval import ARITHMETIC, Retriever, llm_classify
 
 PROFILE = {
+    "embedding": {"schema": 2},
     "owner": {"short_name": "Steve", "github_username": "steve", "pronoun": "he", "linkedin": ""},
     "github": {"username": "steve", "name": "Steve", "url": "https://github.com/steve", "followers": 3, "following": 1, "location": "Berlin, Germany", "organizations": []},
     "stats": {"repositories": 1, "total_stars": 0, "top_languages": ["C"], "top_repositories": []},
