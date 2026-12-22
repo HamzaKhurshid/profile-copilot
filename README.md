@@ -1,6 +1,12 @@
 # 🤖 Profile Copilot
 
-**A chatbot that answers questions about your work**, using your public GitHub data and, optionally, your LinkedIn profile. Visitors ask "What has she built?" or "Does he use Python?" and get short answers with links. The language model runs on your own computer: no AI service, API key or per-question fee.
+**A RAG-based AI assistant that answers questions about your work**, using your public GitHub data and, optionally, your LinkedIn profile. Visitors ask "What has she built?" or "Does he use Python?" and get short answers with links. The language model runs on your own computer: no AI service, API key or per-question fee.
+
+## 🎬 Demo
+
+[![Watch the 36-second demo of Profile Copilot, a RAG-based AI assistant](media/demo-poster.jpg)](media/demo.mp4)
+
+**▶️ [Watch the 36-second demo](media/demo.mp4)** (with sound): setup in a terminal, then visitors asking about projects, skills and work history. The person in the demo, John Doe, and his details are made up.
 
 ## ✨ What it does
 
