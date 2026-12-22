@@ -4,9 +4,9 @@
 
 ## 🎬 Demo
 
-[![Watch the 36-second demo of Profile Copilot, a RAG-based AI assistant](media/demo-poster.jpg)](media/demo.mp4)
+[![Demo of Profile Copilot: setup in a terminal, then visitors asking about projects, skills and work history](media/demo.gif)](https://cdn.jsdelivr.net/gh/HamzaKhurshid/profile-copilot@619aa61/media/demo.mp4)
 
-**▶️ [Watch the 36-second demo](media/demo.mp4)** (with sound): setup in a terminal, then visitors asking about projects, skills and work history. The person in the demo, John Doe, and his details are made up.
+**🔊 [Watch with sound](https://cdn.jsdelivr.net/gh/HamzaKhurshid/profile-copilot@619aa61/media/demo.mp4)** (36 seconds). The person in the demo, John Doe, and his details are made up.
 
 ## ✨ What it does
 
