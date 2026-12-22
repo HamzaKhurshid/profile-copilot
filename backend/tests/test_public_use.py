@@ -77,3 +77,22 @@ def test_the_default_first_name_skips_titles_and_initials(name, first):
 def test_accents_do_not_count_as_a_difference():
     profile = {"owner": {}, "github": {"name": "Jose Alvarez", "location": "Zurich"}, "linkedin": {"name": "José Álvarez", "location": "Zürich"}}
     assert differences(profile) == []
+
+
+@pytest.mark.parametrize("text", ["+44 (0)20 7946 0958", "0044 20 7946 0958", "(0300) 1234567", "06 12 34 56 78", "Contact: 8765 4321",
+                                  "phone number is 98765 43210", "01632 960 983", "mobile no. 3001234567"])
+def test_more_ways_of_writing_a_phone_number(text):
+    assert "[removed]" in redact(text)
+
+
+@pytest.mark.parametrize("text", ["ISBN 0306406152", "order 0100200300", "build 0123 4567 8901", "call 2024-01-15", "contact 3 of 12"])
+def test_identifiers_that_start_with_zero_are_left_alone(text):
+    assert redact(text) == text
+
+
+def test_the_label_stays_when_the_number_goes():
+    assert redact("Contact: 8765 4321 today") == "Contact: [removed] today"
+
+
+def test_a_github_name_of_only_spaces_does_not_crash_setup():
+    assert setup_owner.first_name("   ") == ""

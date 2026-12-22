@@ -135,6 +135,18 @@ Visitors cannot get secrets, private details, or anything about how this system 
 
 The rules are plain patterns, so they are fast and tested (`backend/tests/test_safety.py`), but they are a safety net, not a guarantee: a determined visitor may find a phrasing they miss, and unusual secret formats are not recognised.
 
+## Known dependency advisories
+
+Checked against the [OSV database](https://osv.dev) on 22 December 2026. Some packages this app depends on have published advisories that the app's own use of them does not reach:
+
+| Package | Advisories are about | Why this app is not affected |
+|---|---|---|
+| `chromadb` | its HTTP server and that server's permissions | the app opens the database as a local folder and starts no Chroma server. Do not run one on this data and expose it |
+| `orjson` (installed by `chromadb`) | crafted input to its JSON reader and writer | only Chroma's HTTP client and server use it here, and neither runs |
+| `transformers` (kept below version 5 for the embedding model) | loading untrusted models, training and its `serve` command | only the embedding model is loaded, at a fixed version. **If you set `EMBEDDING_MODEL`, use only a model you trust** |
+
+Run your own scan before a public deployment; this list does not update itself.
+
 ## Data (`backend/data/`, gitignored)
 
 | File | Holds |

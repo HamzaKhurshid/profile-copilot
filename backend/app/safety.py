@@ -34,13 +34,30 @@ SECRET_PATTERNS: list[tuple[re.Pattern, str]] = [
 ]
 
 EMAIL = re.compile(r"(?<![\w.%+-])(?!git@)[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")
+_START, _END, _GAP = r"(?<![\w/.+-])", r"(?![\w/])", r"[\s.-]"
+# National numbers (they start with 0) are only recognised in the groupings phones are written in, so that ISBNs,
+# order numbers and build ids are left alone.
+_NATIONAL = "|".join([
+    rf"0\d{{10}}",  # 03001234567
+    rf"0\d{{2,3}}{_GAP}\d{{6,8}}",  # 0300 1234567
+    rf"0\d{{4}}{_GAP}\d{{5,6}}",  # 01632 960983
+    rf"0\d{{4}}{_GAP}\d{{3}}{_GAP}\d{{3}}",  # 01632 960 983
+    rf"0\d{{2}}{_GAP}\d{{3,4}}{_GAP}\d{{4}}",  # 030 1234 5678, 020-7946-0958
+    rf"0\d(?:{_GAP}\d{{2}}){{4}}",  # 06 12 34 56 78
+    rf"\(0\d{{1,4}}\){_GAP}?\d{{3,4}}{_GAP}?\d{{3,4}}",  # (0300) 1234567
+])
 PHONE_PATTERNS = [
-    re.compile(r"(?<![\w/])\+\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b"),  # +49 30 123 4567
+    re.compile(r"(?<![\w/])\+\d{1,3}[\s.-]?(?:\(0\)[\s.-]?)?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b"),  # +49 30 123 4567, +44 (0)20 ...
+    re.compile(rf"{_START}00[1-9]\d{{0,2}}{_GAP}\d{{2,4}}(?:{_GAP}?\d{{3,4}}){{1,2}}{_END}"),  # 0044 20 7946 0958
     re.compile(r"(?<![\w/])\(\d{3}\)[\s.-]?\d{3}[\s.-]\d{4}\b"),  # (555) 123-4567
     re.compile(r"(?<![\w/.])\d{3}[-.\s]\d{3}[-.\s]\d{4}(?![\w/])"),  # 555-123-4567
-    re.compile(r"(?<![\w/.+-])0[1-9]\d{1,3}[\s.-]?\d{3,4}[\s.-]?\d{3,4}(?![\w/])"),  # national: 0300 1234567, 030 1234 5678
-    re.compile(r"(?i)(?:(?<=phone )|(?<=phone: )|(?<=mobile: )|(?<=tel: )|(?<=whatsapp )|(?<=whatsapp: ))\d[\d\s-]{6,}\d(?![\w/])"),  # any shape, when labelled
+    re.compile(rf"{_START}(?:{_NATIONAL}){_END}"),
 ]
+# Any shape, when the words before it say it is a phone number. The words are kept, the number goes.
+LABELLED_PHONE = re.compile(
+    r"(?i)\b((?:phone|mobile|tel|telephone|whatsapp|contact|call|ring)(?:\s+(?:number|no\.?))?(?:\s+is)?(?:\s*:\s*|\s+))"
+    r"(?!\d{4}-\d\d-\d\d)\+?\(?\d[\d\s().-]{6,}\d(?![\w/])"
+)
 PRIVATE_IP = re.compile(r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b")
 
 
@@ -63,6 +80,7 @@ def redact(text: str, allow: Iterable[str] = ()) -> str:
     text = EMAIL.sub(REDACTED, text)
     for pattern in PHONE_PATTERNS:
         text = pattern.sub(REDACTED, text)
+    text = LABELLED_PHONE.sub(r"\1" + REDACTED, text)
     text = PRIVATE_IP.sub(REDACTED, text)
     for marker, value in kept.items():
         text = text.replace(marker, value)

@@ -39,7 +39,7 @@ TITLES = {"the", "dr", "mr", "mrs", "ms", "mx", "prof", "sir", "eng", "engr"}
 def first_name(full: str) -> str:
     """What to call someone: the first word that is not a title or an initial ("Dr. Jane Roe" is Jane)."""
     words = full.split()
-    return next((w for w in words if w.rstrip(".").lower() not in TITLES and len(w.rstrip(".")) > 1), words[0])
+    return next((w for w in words if w.rstrip(".").lower() not in TITLES and len(w.rstrip(".")) > 1), words[0] if words else "")
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -128,9 +128,10 @@ def run(args: argparse.Namespace, assume_yes: bool = False) -> dict:
             username = ""
     print(f"  Found {user.get('name') or user['login']} (@{user['login']}), {user.get('public_repos', 0)} public repositories.\n")
 
-    first = first_name(user.get("name") or user["login"])
+    github_name = (user.get("name") or "").strip()
+    first = first_name(github_name or user["login"])
     short_name = args.short_name or ask("What name should the assistant call you", first, interactive)
-    full_name = args.name or ask("Your full name (shown on the portfolio)", user.get("name") or short_name, interactive)
+    full_name = args.name or ask("Your full name (shown on the portfolio)", github_name or short_name, interactive)
     pronoun = args.pronoun or ""
     while pronoun not in ("he", "she", "they"):
         pronoun = ask("Which pronouns should it use: he, she or they", "they", interactive).lower()
