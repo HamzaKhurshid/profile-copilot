@@ -1,34 +1,69 @@
-# Profile Copilot
+# 🤖 Profile Copilot
 
-A chatbot that answers questions about one developer, using their public GitHub data and, if they add it, their LinkedIn profile. Visitors ask things like "What has he built?" or "Does she use Python?" and get short, friendly, grounded answers with links to the repositories. Everything runs on your own machine, or in containers on a machine you choose.
+**A chatbot that answers questions about your work**, using your public GitHub data and, optionally, your LinkedIn profile. Visitors ask "What has she built?" or "Does he use Python?" and get short answers with links. The language model runs on your own computer: no AI service, API key or per-question fee.
 
-```
-GitHub  ->  fetch  ->  chunk  ->  embed  ->  ChromaDB + profile.json      (once, at setup)
+## ✨ What it does
 
-question -> gates -> facts + vector search -> Qwen3 8B -> streamed answer   (every question)
-```
+- 💬 Answers about projects, skills, experience and contact links, and says which source each fact came from
+- 🔒 Keeps your e-mail and phone private unless you choose to share them
+- 🛡️ Refuses off-topic questions, and filters secrets and other people's contact details
+- ⚡ Streams answers to a web page you can run for yourself or host
 
-## Requirements
+## 🚀 Quick start
 
-- macOS or Linux. Windows is not supported; WSL or Docker may work but have not been tried
-- Python 3.11 or newer (the first `python3 start.py` can run on an older one; it builds the environment with a newer Python it finds)
-- [Ollama](https://ollama.com), installed **and running**, with the `qwen3:8b` model. Setup offers to pull the model, but it cannot start Ollama for you; without it the data is still built and only answering questions fails
-- Node.js 20 or newer, for the web page
-- Docker is optional, only for the container setup below
-
-## Quick start
-
-From the repository root:
+**You need:** macOS or Linux, Python 3.11+, Node.js 20+, and [Ollama](https://ollama.com) installed and running. Windows is not supported.
 
 ```bash
+git clone https://github.com/HamzaKhurshid/profile-copilot.git
+cd profile-copilot
 python3 start.py
 ```
 
-The first run asks for a GitHub username, your name, pronouns, LinkedIn (skipped if your GitHub profile lists it) whether visitors may see your e-mail and phone number (no unless you say yes), and an optional GitHub token. It then installs the backend dependencies, fetches GitHub, builds the knowledge base, and starts the API (http://127.0.0.1:8000) and the web page (http://127.0.0.1:3000). Open the web page and ask a question. Ctrl+C (or `kill`) stops both. Later runs skip the questions and the fetch and just start.
+Answer the setup questions, then open **http://127.0.0.1:3000**. Ctrl+C stops it.
 
-The token is saved to `backend/.env` with owner-only permissions. Create one at https://github.com/settings/tokens/new with no scopes: it only raises GitHub's limit from 60 to 5,000 requests an hour. The first run also downloads the embedding model (a few hundred MB) and, if missing, offers to pull `qwen3:8b` (about 5 GB).
+The first run downloads dependencies, the embedding model (a few hundred MB) and, if you agree, `qwen3:8b` (about 5 GB).
 
-## Commands
+| Command | What it does |
+|---|---|
+| `python3 start.py` | set up if needed, then start |
+| `python3 start.py --prod` | start with a production web build |
+| `python3 start.py --build-only` | refresh the data from GitHub |
+| `python3 start.py --linkedin-pdf /path/Profile.pdf` | add your LinkedIn career details (LinkedIn: **More > Save to PDF**) |
+| `python3 start.py --reset` | delete the data and start over |
+
+> ⚠️ **Before putting it on the internet:** there is no login, and the limit of 30 questions a minute is shared by all visitors. Put a proxy with HTTPS and per-visitor limits in front. The privacy filters are pattern-based, a safety net and not a guarantee.
+
+## 🧰 Tech stack
+
+| | |
+|---|---|
+| 🖥️ **Frontend** | ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white) ![Next.js 16](https://img.shields.io/badge/Next.js_16-000000?style=flat-square&logo=nextdotjs&logoColor=white) ![React 19](https://img.shields.io/badge/React_19-20232A?style=flat-square&logo=react&logoColor=white) ![CSS](https://img.shields.io/badge/CSS-663399?style=flat-square&logo=css&logoColor=white) ![Node.js 20+](https://img.shields.io/badge/Node.js_20%2B-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white) |
+| ⚙️ **Backend** | ![Python 3.11+](https://img.shields.io/badge/Python_3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white) ![Uvicorn 🦄](https://img.shields.io/badge/Uvicorn_🦄-2C5F8A?style=flat-square) ![Pydantic](https://img.shields.io/badge/Pydantic-E92063?style=flat-square&logo=pydantic&logoColor=white) ![HTTPX 🌐](https://img.shields.io/badge/HTTPX_🌐-0B7285?style=flat-square) |
+| 🧠 **LLM** | ![Ollama](https://img.shields.io/badge/Ollama-000000?style=flat-square&logo=ollama&logoColor=white) ![Qwen3 8B](https://img.shields.io/badge/Qwen3_8B-615CED?style=flat-square&logo=qwen&logoColor=white) |
+| 🔎 **Retrieval (RAG)** | ![ChromaDB 🗄️](https://img.shields.io/badge/ChromaDB_🗄️-FF6B35?style=flat-square) ![nomic-embed-text v1.5 🧬](https://img.shields.io/badge/nomic--embed--text_v1.5_🧬-4B32C3?style=flat-square) ![Sentence Transformers](https://img.shields.io/badge/Sentence_Transformers-FFB000?style=flat-square&logo=huggingface&logoColor=white) ![Transformers](https://img.shields.io/badge/Transformers-FF9D00?style=flat-square&logo=huggingface&logoColor=white) ![NumPy](https://img.shields.io/badge/NumPy-013243?style=flat-square&logo=numpy&logoColor=white) |
+| 📄 **Data sources** | ![GitHub REST API](https://img.shields.io/badge/GitHub_REST_API-181717?style=flat-square&logo=github&logoColor=white) ![LinkedIn PDF 💼](https://img.shields.io/badge/LinkedIn_PDF_💼-0A66C2?style=flat-square) ![pypdf 📑](https://img.shields.io/badge/pypdf_📑-B22222?style=flat-square) ![markdown-it-py](https://img.shields.io/badge/markdown--it--py-000000?style=flat-square&logo=markdown&logoColor=white) |
+| 🚀 **Run and test** | ![Docker Compose](https://img.shields.io/badge/Docker_Compose-2496ED?style=flat-square&logo=docker&logoColor=white) ![pytest](https://img.shields.io/badge/pytest-0A9EDC?style=flat-square&logo=pytest&logoColor=white) |
+
+## 🎯 Skills
+
+`Retrieval-augmented generation` `Local LLM integration` `Prompt design` `Vector search` `Document chunking` `REST API design` `Server-Sent Events` `PDF parsing` `Data redaction` `Prompt-injection defence` `Full-stack web` `Automated testing` `Docker`
+
+## ⚙️ How it works
+
+```
+once, at setup    GitHub + LinkedIn PDF → chunk → embed → ChromaDB + profile.json
+every question    checks → exact facts + vector search → Qwen3 8B → streamed answer
+```
+
+---
+
+## 📚 Details
+
+<details>
+<summary><b>🧾 Setup questions, all commands and scripts</b></summary>
+<br>
+
+The first run asks for a GitHub username, your name, pronouns, LinkedIn, whether visitors may see your e-mail and phone (no unless you say yes), and an optional GitHub token. The token needs no scopes ([create one](https://github.com/settings/tokens/new)); it raises GitHub's limit from 60 to 5,000 requests an hour and is saved to `backend/.env`.
 
 ```bash
 python3 start.py               # set up if needed, then start the API and the web page (development)
@@ -49,7 +84,11 @@ python3 start.py --yes --username octocat   # first run with no questions (also:
 | `backend/scripts/` | `setup_owner.py` (the first-run questions) and `common.py` (helpers). Standard library only, so they run before anything is installed |
 | `python -m app.refresh` (in `backend/`) | the fetch, chunk, embed and store pipeline. `start.py` runs it; run it by hand with `--full` to rebuild everything |
 
-### Running the two apps separately
+</details>
+
+<details>
+<summary><b>🔧 Running the two apps separately, and configuration files</b></summary>
+<br>
 
 ```bash
 # terminal 1: the API only
@@ -69,7 +108,11 @@ If the API is not on port 8000, set `CHAT_API_URL` in `web/.env.local` (see `web
 | `web/.env.local` | the web page | `CHAT_API_URL` only (see `web/.env.example`) |
 | `backend/data/settings.json` | the API | the first-run answers |
 
-### Docker (optional)
+</details>
+
+<details>
+<summary><b>🐳 Docker</b></summary>
+<br>
 
 Ollama stays on your computer; the two apps run in containers. Start Ollama first, then:
 
@@ -84,20 +127,11 @@ On Linux, Ollama listens only on `127.0.0.1` by default, which a container canno
 
 Settings in `backend/.env` apply to the containers too (this needs Docker Compose 2.24 or newer). Open http://127.0.0.1:3000. The data (profile, index, downloaded embedding model) lives in the `profile-data` volume. The backend reaches Ollama at `host.docker.internal:11434`; change `OLLAMA_BASE_URL` to point elsewhere.
 
-### Tests and checks
+</details>
 
-```bash
-cd backend && .venv/bin/python -m pip install -r requirements-dev.txt && .venv/bin/python -m pytest   # API routes, public profile, question gates, safety, ingestion, setup
-cd web && npm run check                                                                              # type-check, then a production build
-```
-
-The tests use fake services, so they need no Ollama, no network and no model download.
-
-## What is fetched
-
-Public data only: profile, follower counts, organizations, the `username/username` profile README, and for the user's own repositories the metadata, languages, topics and default README. Forks, archived repositories, private repositories, source code, commits and issues are never fetched.
-
-## LinkedIn (optional)
+<details>
+<summary><b>💼 LinkedIn: how it is read and combined with GitHub</b></summary>
+<br>
 
 GitHub shows code; LinkedIn is the person's own account of the career. Adding it lets visitors ask about jobs, employers, education, certifications, languages, skills and contact details, and every answer names its source ("on LinkedIn ...", "on GitHub ...").
 
@@ -114,16 +148,17 @@ How the two sources are combined:
 - **Contact details.** Questions like "what is his email?" are answered from the owner's own details on both profiles. By default only links are given. If you say yes during setup (or set `--show-contact`, or `SHOW_PRIVATE_CONTACT=true` in `backend/.env`), your e-mail and phone are given too and anyone who can open the chat can read them. Other e-mail addresses, and other phone numbers written in common formats, are removed.
 - Limits: the PDF has English headings only; LinkedIn's PDF lists just your top skills (the full list is not in it), so other skills are found only where role descriptions mention them; recommendations are not included; the parser is rule-based and a LinkedIn layout change may need a fix. With Docker, mount the PDF into the backend container and give its path inside it.
 
-## How an answer is made
+</details>
 
-1. **Gates.** Cheap checks run first: regex rules for requests like "write a function", general-knowledge questions, negative or opinion questions, and personal ones (salary, age), then one tiny Qwen call that labels the question, including `off_topic`. A question the rules already recognise as being about the developer (for example "who is he?") is never refused by that label. Plain sums like "2 + 2" are refused by a rule, without calling the model. Questions about where the developer is from or lives are answered from the `location` on their GitHub profile with fixed text, and point to the contact links when the profile has none. Contact questions ("what is his email?") and skill questions that LinkedIn can answer are also fixed text built in code, naming each source. Most refusals and redirects end here, in under a second.
-2. **Facts.** Exact numbers, languages and skills come from `data/profile.json`, never from the model.
-3. **Search.** The question is embedded with nomic and ChromaDB returns the nearest chunks (cosine similarity, HNSW index). Chunks containing a named technology or repository are added by exact match. Best chunks are selected within a 3,500-token budget.
-4. **Answer.** Qwen3 8B (via Ollama) writes a short answer from the facts and chunks only, streamed to the page. With no evidence, the reply is a fixed one that points to the developer's contact links.
+<details>
+<summary><b>🔐 Privacy: what is fetched and what is never said</b></summary>
+<br>
 
-Tone: positive about the developer, concise, never inventing skills, years of experience or popularity, and never listing weaknesses. Technology claims carry an evidence level: `mentioned`, `declared` or `described_as_used`.
+### What is fetched
 
-## What the assistant never says
+Public data only: profile, follower counts, organizations, the `username/username` profile README, and for the user's own repositories the metadata, languages, topics and default README. Forks, archived repositories, private repositories, source code, commits and issues are never fetched.
+
+### What the assistant never says
 
 Visitors cannot get secrets, private details, or anything about how this system works, even by asking cleverly. Five layers, in `backend/app/safety.py`:
 
@@ -135,19 +170,40 @@ Visitors cannot get secrets, private details, or anything about how this system 
 
 The rules are plain patterns, so they are fast and tested (`backend/tests/test_safety.py`), but they are a safety net, not a guarantee: a determined visitor may find a phrasing they miss, and unusual secret formats are not recognised.
 
-## Known dependency advisories
+</details>
 
-Checked against the [OSV database](https://osv.dev) on 22 December 2026. Some packages this app depends on have published advisories that the app's own use of them does not reach:
+<details>
+<summary><b>💡 How an answer is made</b></summary>
+<br>
 
-| Package | Advisories are about | Why this app is not affected |
-|---|---|---|
-| `chromadb` | its HTTP server and that server's permissions | the app opens the database as a local folder and starts no Chroma server. Do not run one on this data and expose it |
-| `orjson` (installed by `chromadb`) | crafted input to its JSON reader and writer | only Chroma's HTTP client and server use it here, and neither runs |
-| `transformers` (kept below version 5 for the embedding model) | loading untrusted models, training and its `serve` command | only the embedding model is loaded, at a fixed version. **If you set `EMBEDDING_MODEL`, use only a model you trust** |
+1. **Gates.** Cheap checks run first: regex rules for requests like "write a function", general-knowledge questions, negative or opinion questions, and personal ones (salary, age), then one tiny Qwen call that labels the question, including `off_topic`. A question the rules already recognise as being about the developer (for example "who is he?") is never refused by that label. Plain sums like "2 + 2" are refused by a rule, without calling the model. Questions about where the developer is from or lives are answered from the `location` on their GitHub profile with fixed text, and point to the contact links when the profile has none. Contact questions ("what is his email?") and skill questions that LinkedIn can answer are also fixed text built in code, naming each source. Most refusals and redirects end here, in under a second.
+2. **Facts.** Exact numbers, languages and skills come from `data/profile.json`, never from the model.
+3. **Search.** The question is embedded with nomic and ChromaDB returns the nearest chunks (cosine similarity, HNSW index). Chunks containing a named technology or repository are added by exact match. Best chunks are selected within a 3,500-token budget.
+4. **Answer.** Qwen3 8B (via Ollama) writes a short answer from the facts and chunks only, streamed to the page. With no evidence, the reply is a fixed one that points to the developer's contact links.
 
-Run your own scan before a public deployment; this list does not update itself.
+Tone: positive about the developer, concise, never inventing skills, years of experience or popularity, and never listing weaknesses. Technology claims carry an evidence level: `mentioned`, `declared` or `described_as_used`.
 
-## Data (`backend/data/`, gitignored)
+### Choices
+
+| Job | Tool |
+|---|---|
+| API | FastAPI + uvicorn + pydantic |
+| GitHub | httpx (REST API) |
+| Markdown parsing | markdown-it-py |
+| Chunking | own code: heading-aware, about 500 tokens (min 300, max 800), 40-token overlap, header on every chunk |
+| Embeddings | sentence-transformers with `nomic-embed-text-v1.5` (needs `transformers<5`) |
+| Vector database | ChromaDB, persistent, cosine |
+| Language model | Qwen3 8B through Ollama, temperature 0.2 |
+| Web | Next.js, React, TypeScript |
+| Tests | pytest (backend), `tsc` and `next build` (web) |
+
+</details>
+
+<details>
+<summary><b>🗂️ Data, API and project layout</b></summary>
+<br>
+
+### Data (`backend/data/`)
 
 | File | Holds |
 |---|---|
@@ -157,7 +213,7 @@ Run your own scan before a public deployment; this list does not update itself.
 
 `backend/.env` holds the optional token and settings such as the model, ports and CORS origin; see `backend/.env.example`. The model is warmed up when the API starts and Ollama keeps it loaded for 30 minutes after each question (`OLLAMA_KEEP_ALIVE`); Ollama's own default of 5 minutes makes the first visitor after a pause wait several seconds while it loads.
 
-## API (`/api/v1`)
+### API (`/api/v1`)
 
 - `POST /chat` with `{message, history: [{role, content}]}` returns `{answer, sources: [{name, url}]}`
 - `POST /chat/stream` takes the same request and replies with Server-Sent Events: `sources`, `token`, `done`, `error`
@@ -168,7 +224,7 @@ Responses carry nothing about how the assistant works: no query type, document t
 
 Chat history is kept in the browser and sent with each request. There are no GitHub, sync or admin endpoints: fetching happens only through `start.py`. By default the server binds to 127.0.0.1 (in Docker it listens inside the container, and compose publishes it on 127.0.0.1 only) and only allows the web page's origin.
 
-## Project layout
+### Project layout
 
 ```
 start.py                     run everything from the root: backend + web page
@@ -200,21 +256,24 @@ web/                         Next.js 16 + React 19 (Aurora dark theme)
   lib/profile.ts             asks the API for the profile (GET /api/v1/profile)
 ```
 
-## Stack
+</details>
 
-| Job | Tool |
-|---|---|
-| API | FastAPI + uvicorn + pydantic |
-| GitHub | httpx (REST API) |
-| Markdown parsing | markdown-it-py |
-| Chunking | own code: heading-aware, about 500 tokens (min 300, max 800), 40-token overlap, header on every chunk |
-| Embeddings | sentence-transformers with `nomic-embed-text-v1.5` (needs `transformers<5`) |
-| Vector database | ChromaDB, persistent, cosine |
-| Language model | Qwen3 8B through Ollama, temperature 0.2 |
-| Web | Next.js, React, TypeScript |
-| Tests | pytest (backend), `tsc` and `next build` (web) |
+<details>
+<summary><b>🧪 Tests and checks</b></summary>
+<br>
 
-## Notes and limits
+```bash
+cd backend && .venv/bin/python -m pip install -r requirements-dev.txt && .venv/bin/python -m pytest   # API routes, public profile, question gates, safety, ingestion, setup
+cd web && npm run check                                                                              # type-check, then a production build
+```
+
+The tests use fake services, so they need no Ollama, no network and no model download.
+
+</details>
+
+<details>
+<summary><b>📌 Limits, network use and dependency advisories</b></summary>
+<br>
 
 - Your data and every question stay on your machine. The app does reach the internet to fetch from GitHub, to download the dependencies and models, to check Hugging Face for the embedding model when it loads, and to fetch the page font from Google Fonts when the web page is built. Next.js also collects anonymous usage data unless you run `npx next telemetry disable` in `web/`.
 - The embedding model runs code from Hugging Face, so its version is fixed in `backend/app/embeddings.py`. Another `EMBEDDING_MODEL` is not allowed to run its own code.
@@ -224,6 +283,20 @@ web/                         Next.js 16 + React 19 (Aurora dark theme)
 - Tests cover the API, the public profile, the question gates and the setup flags. The retrieval quality and the model's answers are not measured yet.
 - The Docker images have not been build-tested yet; please report problems.
 
-## License
+### Dependency advisories
+
+Checked against the [OSV database](https://osv.dev) on 22 December 2026. Some packages this app depends on have published advisories that the app's own use of them does not reach:
+
+| Package | Advisories are about | Why this app is not affected |
+|---|---|---|
+| `chromadb` | its HTTP server and that server's permissions | the app opens the database as a local folder and starts no Chroma server. Do not run one on this data and expose it |
+| `orjson` (installed by `chromadb`) | crafted input to its JSON reader and writer | only Chroma's HTTP client and server use it here, and neither runs |
+| `transformers` (kept below version 5 for the embedding model) | loading untrusted models, training and its `serve` command | only the embedding model is loaded, at a fixed version. **If you set `EMBEDDING_MODEL`, use only a model you trust** |
+
+Run your own scan before a public deployment; this list does not update itself.
+
+</details>
+
+## 📄 License
 
 MIT, see [LICENSE](LICENSE).
