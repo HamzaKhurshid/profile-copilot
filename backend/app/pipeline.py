@@ -27,7 +27,7 @@ from app.knowledge.markdown import parse_markdown
 from app.knowledge.store import INDEX_SCHEMA, now_iso, read_profile, write_profile
 from app.knowledge.technologies import technologies_in
 from app.linkedin.compare import differences
-from app.linkedin.parse import LinkedInError, read_profile_pdf
+from app.linkedin.parse import PARSER_VERSION, LinkedInError, read_profile_pdf
 from app.safety import redact
 from app.vectors import VectorStore
 
@@ -202,7 +202,7 @@ class Refresher:
             self.say(f"LinkedIn PDF not found at {file}: keeping what was imported before." if old else f"LinkedIn PDF not found at {file}: skipping LinkedIn.")
             return old
         digest = hashlib.sha256(file.read_bytes()).hexdigest()
-        if old and old.get("source_sha") == digest and not force and self.store.ids_for_repo(LINKEDIN_REPO_ID):
+        if old and old.get("source_sha") == digest and old.get("parser") == PARSER_VERSION and not force and self.store.ids_for_repo(LINKEDIN_REPO_ID):
             return old
         self.say("Reading the LinkedIn PDF...")
         try:
@@ -216,7 +216,7 @@ class Refresher:
         for group in ("experience", "projects"):
             for item in data[group]:
                 item["description"] = redact(item["description"])
-        data["source_sha"], data["imported_at"], data["source_file"] = digest, now_iso(), file.name
+        data["source_sha"], data["imported_at"], data["source_file"], data["parser"] = digest, now_iso(), file.name, PARSER_VERSION
         self._index_linkedin(data, owner)
         return data
 

@@ -70,13 +70,13 @@ h1 em { display: block; font-style: normal; padding-bottom: 0.06em; background: 
 .question { align-self: flex-end; max-width: 85%; white-space: pre-wrap; font-weight: 400; background: linear-gradient(135deg, #6540e6, #335fc4); border-radius: 22px 22px 6px 22px; }
 .answer { align-self: flex-start; max-width: 90%; background: var(--glass); border: 1px solid var(--edge); border-radius: 22px 22px 22px 6px; }
 .answer p + p, .answer p + ul, .answer ul + p { margin-top: 0.6em; }
-.answer ul { padding-left: 1.2em; }
+.answer ul { padding-left: 1.2em; list-style: disc; }
 .answer li + li { margin-top: 0.3em; }
 .answer strong { font-weight: 600; }
 .failed { border-color: var(--pink); }
 .sources { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 /* The chip list sits inside .answer, whose list rules (indent, space between items) are for bulleted text, not chips. */
-.answer .sources { padding-left: 0; }
+.answer .sources { padding-left: 0; list-style: none; }
 .answer .sources li + li { margin-top: 0; }
 .sources a, .retry { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 14px; border-radius: 12px; background: rgb(125 249 255 / 0.12); color: var(--cyan); font-size: 0.8125rem; font-weight: 600; text-decoration: none; }
 .sources a:hover, .retry:hover { background: rgb(125 249 255 / 0.22); }

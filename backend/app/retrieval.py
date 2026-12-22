@@ -45,6 +45,8 @@ CONTACT = re.compile(
     r"how\s+(?:can|do|could|should)\s+(?:i|we)\s+(?:reach|contact|get\s+(?:hold|in))|website|portfolio\s+site)\b",
     re.I,
 )
+LINKEDIN_WORD = re.compile(r"\blinked-?in\b", re.I)
+TOP_SKILLS = re.compile(r"\btop\s+skills?\b", re.I)
 # Career history, which LinkedIn adds to GitHub. "experience with Java" is a skills question, not this.
 CAREER = re.compile(
     r"\b(work(?:ed|s|ing)?\s+(?:at|for|history|experience)|employ(?:er|ers|ment)|companies|career|jobs?|roles?|positions?|resume|cv|education|degrees?|universit\w*|college|"
@@ -190,6 +192,25 @@ def skill_sources_reply(question: str, profile: dict) -> str | None:
     return " ".join(parts)
 
 
+def linkedin_skills_reply(question: str, profile: dict) -> str | None:
+    """"His top skills?" or "the skills on his LinkedIn": listed straight from the data, so the model cannot pass other
+    technologies off as LinkedIn's top skills. None when the question is not one of these."""
+    ln = profile.get("linkedin")
+    named = bool(LINKEDIN_WORD.search(question))
+    if not ln or _asked_technologies(question) or not (TOP_SKILLS.search(question) or (named and SKILLS.search(question))):
+        return None
+    who = profile["owner"].get("short_name") or profile["github"]["username"]
+    top = ln.get("top_skills", [])
+    described = [s["name"] for s in ln.get("skills", []) if s["how"] == "described"]
+    lines = [f"On LinkedIn, {who}'s top skills are:", *[f"- {s}" for s in top]] if top else []
+    if described and (named or not top):
+        lines.append(f"{who}'s LinkedIn experience descriptions also mention: {', '.join(described)}.")
+    github = [s["name"] for s in profile.get("skills", []) if s["level"] == "described_as_used"][:10]
+    if github and not named:
+        lines.append(f"On GitHub, {who}'s repositories are described as using: {', '.join(github)}.")
+    return "\n".join(lines) or None
+
+
 def _contact_hint(profile: dict) -> str:
     links = [f"LinkedIn {profile['owner']['linkedin']}"] if profile["owner"].get("linkedin") else []
     links.append(f"GitHub {profile['github']['url']}")
@@ -287,6 +308,14 @@ class Retriever:
     def __init__(self, settings: Settings, embedder: Embedder, store: VectorStore, llm=None):
         self.settings, self.embedder, self.store, self.llm = settings, embedder, store, llm
 
+    @staticmethod
+    def _asks_contact(question: str) -> bool:
+        """"Skills on his LinkedIn" names LinkedIn as the source; only "his LinkedIn" on its own asks how to reach him."""
+        if not CONTACT.search(question):
+            return False
+        rest = LINKEDIN_WORD.sub("", question)
+        return bool(CONTACT.search(rest)) or not (SKILLS.search(rest) or CAREER.search(rest))
+
     def retrieve(self, question: str, profile: dict, history: list[dict] | None = None) -> Retrieved:
         repo_names = [r["name"] for r in profile["repositories"]]
         owner_name = (profile["owner"].get("short_name") or "").lower()
@@ -301,7 +330,7 @@ class Retriever:
             location = ((profile.get("github") or {}).get("location") or "").strip()
             # Answered from the data, no model call. With no location on the GitHub profile, send them to the contact links.
             return Retrieved("location", location, []) if location else Retrieved("unknown", "", [])
-        if CONTACT.search(question) and (about_owner or not KNOWLEDGE_QUESTION.search(question)) and not names_a_repo(question, repo_names):
+        if self._asks_contact(question) and (about_owner or not KNOWLEDGE_QUESTION.search(question)) and not names_a_repo(question, repo_names):
             return Retrieved("contact", "", [])  # the owner's own contact details, listed from code
         if KNOWLEDGE_QUESTION.search(question) and not ABOUT_DEVELOPER.search(question) and not (owner_name and owner_name in question.lower()) and not names_a_repo(question, repo_names):
             return Retrieved("off_topic", "", [])
@@ -332,7 +361,7 @@ class Retriever:
             if not confident:
                 query_type = label
 
-        if query_type == "technology_skills" and (reply := skill_sources_reply(search_text, profile)):
+        if query_type == "technology_skills" and (reply := linkedin_skills_reply(question, profile) or skill_sources_reply(search_text, profile)):
             return Retrieved("skills_sources", reply, [])  # LinkedIn has something to say: a fixed answer naming each source
         facts = build_facts(query_type, search_text, profile)
         where = None

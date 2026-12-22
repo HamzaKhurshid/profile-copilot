@@ -118,3 +118,11 @@ def test_removing_the_pdf_removes_its_chunks():
     r._index_linkedin(parse_profile(SAMPLE, "Sam Example"), OWNER)
     assert store.rows
     assert r._linkedin(OWNER, {}, False) is None and not store.rows
+
+
+def test_an_import_made_by_an_older_parser_is_read_again(tmp_path):
+    r, _ = refresher()
+    owner = {**OWNER, "linkedin_pdf": str(make_pdf(tmp_path / "me.pdf", SAMPLE.splitlines()))}
+    first = r._linkedin(owner, {}, False)
+    older = {k: v for k, v in first.items() if k != "parser"}
+    assert r._linkedin(owner, {"linkedin": older}, False) is not older

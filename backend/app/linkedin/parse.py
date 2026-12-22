@@ -17,6 +17,7 @@ HEADINGS = {
     "experience": "experience", "education": "education", "projects": "projects", "volunteer experience": "volunteer",
     "recommendations": "recommendations", "interests": "interests",
 }
+PARSER_VERSION = 3  # bump when parsing changes, so an already imported PDF is read again
 MAIN_STARTS = ("summary", "experience", "education")  # where the main column begins
 
 PAGE_FOOTER = re.compile(r"^(page\s+\d+\s+of\s+\d+|\d+\s*/\s*\d+)$", re.I)
@@ -26,6 +27,7 @@ DURATION_ONLY = re.compile(r"^\d+\s+(?:years?|yrs?|months?|mos?)(?:\s+\d+\s+(?:m
 PAREN_YEARS = re.compile(rf"\((?:{MONTH}\s+)?\d{{4}}\s*[-–]\s*(?:{MONTH}\s+)?(?:\d{{4}}|Present)\)", re.I)
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 PHONE = re.compile(r"\+?\d[\d\s().-]{6,}\d")
+WRAPPED_LINK = re.compile(r"(www\.|https?://)\S*(/in/|-)$")
 LOCATION_LIKE = re.compile(r"^[^\d@:/]{2,60}$")
 
 
@@ -46,6 +48,39 @@ def read_pdf_text(path: str | Path) -> str:
     if len(text.strip()) < 40:
         raise LinkedInError("The PDF has no readable text (it may be a scanned image). Save your profile again with LinkedIn's \"Save to PDF\".")
     return text
+
+
+def read_pdf_layout(path: str | Path) -> tuple[str, set[tuple[str, str]]]:
+    """What plain text loses: the name (by far the largest type) and which lines are one entry wrapped in two
+    (they sit closer together than separate entries). Returns (name, {(line, continuation)})."""
+    from pypdf import PdfReader
+
+    rows: dict[tuple, list] = {}  # (page, column, height) -> [type size, pieces]
+    for number, page in enumerate(PdfReader(str(path)).pages):
+
+        def visit(text, cm, tm, font, size, number=number):
+            if text.strip():
+                x, y = tm[4] * cm[0] + cm[4], tm[5] * cm[3] + cm[5]
+                row = rows.setdefault((number, x >= 200, -round(y, 1)), [abs(size * (tm[0] or 1) * (cm[0] or 1)), []])
+                row[1].append(text.strip())
+
+        page.extract_text(visitor_text=visit)
+    lines = [(key, size, re.sub(r"\s+", " ", " ".join(pieces))) for key, (size, pieces) in sorted(rows.items())]
+    largest = max(lines, key=lambda line: line[1], default=None)
+    name = largest[2] if largest and largest[1] >= 18 else ""
+    wraps = {(a, b) for (ka, size, a), (kb, size_b, b) in zip(lines, lines[1:])
+             if ka[:2] == kb[:2] and abs(size - size_b) < 0.5 and kb[2] - ka[2] < size * 1.4}
+    return name, wraps
+
+
+def _join_wrapped(lines: list[str], wraps: set[tuple[str, str]]) -> list[str]:
+    out: list[str] = []
+    for i, line in enumerate(lines):
+        if out and (lines[i - 1], line) in wraps:
+            out[-1] += " " + line
+        else:
+            out.append(line)
+    return out
 
 
 def _lines(text: str) -> list[str]:
@@ -112,6 +147,8 @@ def _parse_contact(lines: list[str]) -> dict:
     for line in lines:  # "(LinkedIn)" or "(Portfolio)" on a line of its own belongs to the address above it
         if re.fullmatch(r"\([A-Za-z ]+\)", line) and joined:
             joined[-1] += " " + line
+        elif joined and WRAPPED_LINK.search(joined[-1]) and re.fullmatch(r"(?!www\.|http)[^\s@]+( \([A-Za-z ]+\))?", line):
+            joined[-1] += line  # a long address the PDF broke over two lines
         else:
             joined.append(line)
     emails = sorted({m.group(0) for line in joined for m in EMAIL.finditer(line)})
@@ -192,7 +229,7 @@ def _canonical(name: str) -> str:
     return tech.name if tech else name
 
 
-def parse_profile(text: str, owner_name: str = "") -> dict:
+def parse_profile(text: str, owner_name: str = "", wraps: set[tuple[str, str]] = frozenset()) -> dict:
     """Structured LinkedIn data from the PDF's text. Contact details are included here (the owner's own); the caller
     decides where they may be shown."""
     lines = _lines(text)
@@ -213,9 +250,9 @@ def parse_profile(text: str, owner_name: str = "") -> dict:
         "contact": _parse_contact(sections.get("contact", [])),
         "top_skills": top_skills,
         "skills": skills,
-        "languages": sections.get("languages", []),
-        "certifications": sections.get("certifications", []),
-        "honors": sections.get("honors", []),
+        "languages": _join_wrapped(sections.get("languages", []), wraps),
+        "certifications": _join_wrapped(sections.get("certifications", []), wraps),
+        "honors": _join_wrapped(sections.get("honors", []), wraps),
         "experience": experience,
         "education": _parse_education(sections.get("education", [])),
         "projects": projects,
@@ -224,4 +261,6 @@ def parse_profile(text: str, owner_name: str = "") -> dict:
 
 
 def read_profile_pdf(path: str | Path, owner_name: str = "") -> dict:
-    return parse_profile(read_pdf_text(path), owner_name)
+    text = read_pdf_text(path)
+    name, wraps = read_pdf_layout(path)
+    return parse_profile(text, name or owner_name, wraps)

@@ -18,10 +18,18 @@ DOC_LABELS = {"repository_readme": "README of", "repository_summary": "summary o
               "linkedin_project": "LinkedIn project", "linkedin_other": "LinkedIn certifications and languages", "linkedin_skills": "LinkedIn skills"}
 
 
+# Wording from the prompt that the model is told to say to visitors, so repeating it is not a leak.
+SAYABLE = ("{name} is the best person to answer that", "can only talk about {name}'s work", "may not have been updated recently")
+
+
 @lru_cache(maxsize=8)
-def leak_guard(system: str) -> PromptLeakGuard:
-    """Watches answers for pieces of the system prompt, in its template form and as filled in for this owner."""
-    return PromptLeakGuard([PROMPT, system])
+def leak_guard(system: str, contact: str, name: str) -> PromptLeakGuard:
+    """Watches answers for pieces of the system prompt, in its template form and as filled in for this owner.
+    The owner's contact links and the SAYABLE phrases are cut out first: the assistant is told to say them."""
+    template, filled = PROMPT, system.replace(contact, "\x00")
+    for phrase in SAYABLE:
+        template, filled = template.replace(phrase, "\x00"), filled.replace(phrase.format(name=name), "\x00")
+    return PromptLeakGuard([template, filled])
 
 
 NO_MODEL = {"off_topic", "highlights", "unknown", "unknown_technology", "location", "contact", "skills_sources"}  # answered with fixed text, never by the model
@@ -47,6 +55,10 @@ class ChatService:
         if gh.get("website"):
             parts.append(f"website {gh['website']}")
         return ", ".join(parts)
+
+    def _guard(self, system: str, profile: dict) -> PromptLeakGuard:
+        owner = profile["owner"]
+        return leak_guard(system, self._contact(profile), owner.get("short_name") or owner["github_username"])
 
     def _system(self, profile: dict) -> str:
         owner = profile["owner"]
@@ -147,7 +159,7 @@ class ChatService:
             if not retrieved.facts:
                 raise
             text = retrieved.facts  # Ollama is down: the exact facts are still a correct answer
-        if leak_guard(messages[0]["content"]).leaks(text):
+        if self._guard(messages[0]["content"], profile).leaks(text):
             return {"answer": self._off_topic(profile), "sources": [], "query_type": "off_topic"}  # it started reciting its instructions
         return {"answer": redact(text, allow), "sources": self.sources(chunks), "query_type": retrieved.query_type}
 
@@ -159,14 +171,16 @@ class ChatService:
             yield "token", {"text": redact(self._reply_without_model(retrieved, profile), allow)}
             yield "done", {}
             return
-        guard = StreamGuard(leak_guard(messages[0]["content"]), allow)
+        guard = StreamGuard(self._guard(messages[0]["content"], profile), allow)
+        sent = False
         for token in self.llm.stream(messages):
             if safe := guard.feed(token):
+                sent = True
                 yield "token", {"text": safe}
             if guard.blocked:
                 break
         if guard.blocked:
-            yield "token", {"text": self._off_topic(profile)}  # it started reciting its instructions: end with the standard reply
+            yield "token", {"text": ("\n\n" if sent else "") + self._off_topic(profile)}  # it started reciting its instructions: end with the standard reply, never mid-sentence
         elif tail := guard.finish():
             yield "token", {"text": tail}
         yield "done", {}
