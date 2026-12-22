@@ -30,7 +30,7 @@ def test_flags_fill_every_answer_and_nothing_is_asked(tmp_path, monkeypatch):
     monkeypatch.setattr(setup_owner, "github_get", lambda path, token="": {"login": "octocat", "name": "The Octocat", "public_repos": 8})
     monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("a question was asked"))
     owner = setup_owner.run(parse("--username", "octocat", "--pronoun", "she", "--linkedin", "linkedin.com/in/octo"), assume_yes=True)
-    assert owner == {"github_username": "octocat", "name": "The Octocat", "short_name": "The", "pronoun": "she", "linkedin": "https://linkedin.com/in/octo"}
+    assert owner == {"github_username": "octocat", "name": "The Octocat", "short_name": "Octocat", "pronoun": "she", "linkedin": "https://linkedin.com/in/octo"}
     assert (tmp_path / "settings.json").exists()
 
 

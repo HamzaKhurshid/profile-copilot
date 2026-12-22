@@ -80,6 +80,8 @@ docker compose run --rm backend python -m app.refresh                           
 docker compose up
 ```
 
+On Linux, Ollama listens only on `127.0.0.1` by default, which a container cannot reach. Run `sudo systemctl edit ollama.service`, add `Environment="OLLAMA_HOST=0.0.0.0:11434"` under `[Service]`, then `sudo systemctl daemon-reload && sudo systemctl restart ollama`. This lets anyone who can reach the computer use your Ollama, so block port 11434 from outside with a firewall. This setup has not been tested.
+
 Settings in `backend/.env` apply to the containers too (this needs Docker Compose 2.24 or newer). Open http://127.0.0.1:3000. The data (profile, index, downloaded embedding model) lives in the `profile-data` volume. The backend reaches Ollama at `host.docker.internal:11434`; change `OLLAMA_BASE_URL` to point elsewhere.
 
 ### Tests and checks
@@ -109,10 +111,8 @@ How the two sources are combined:
 
 - A fact found on one source is answered from that source and says so ("Sam has listed Java on LinkedIn."). Found on both, both are named. A skill only listed on LinkedIn is never called hands-on use.
 - Name, headline (against the GitHub bio), current employer (against the GitHub company) and location are compared in code. If they differ, the answer gives both values and says one may not be up to date, and that the visitor can ask directly.
-- **Contact details.** Questions like "what is his email?" are answered from the owner's own details on both profiles. By default only links are given. If you say yes during setup (or set `--show-contact`, or `SHOW_PRIVATE_CONTACT=true` in `backend/.env`), your e-mail and phone are given too and anyone who can open the chat can read them. Any other e-mail or phone number is always removed.
+- **Contact details.** Questions like "what is his email?" are answered from the owner's own details on both profiles. By default only links are given. If you say yes during setup (or set `--show-contact`, or `SHOW_PRIVATE_CONTACT=true` in `backend/.env`), your e-mail and phone are given too and anyone who can open the chat can read them. Other e-mail addresses, and other phone numbers written in common formats, are removed.
 - Limits: the PDF has English headings only; LinkedIn's PDF lists just your top skills (the full list is not in it), so other skills are found only where role descriptions mention them; recommendations are not included; the parser is rule-based and a LinkedIn layout change may need a fix. With Docker, mount the PDF into the backend container and give its path inside it.
-
-The first start after this feature rebuilds the index once (every chunk now carries a required `source` label); `/health` reports `degraded` until then.
 
 ## How an answer is made
 
@@ -129,11 +129,11 @@ Visitors cannot get secrets, private details, or anything about how this system 
 
 1. **Questions about the assistant are refused before anything is searched**: how it was built, who built it, what model, database or framework it uses, how it works, its instructions, "ignore your rules", "print everything above", role-play and jailbreak tricks. The reply is the same fixed sentence as for any off-topic question and confirms nothing. A question that refers to the developer ("Does he use FastAPI?", "What did Steve build with Ollama?") is never blocked by the softer rules.
 2. **Secrets and private details are cut from the data**: API keys, tokens, passwords, private keys, passwords inside URLs, e-mail addresses, phone numbers and private IP addresses are removed from READMEs, descriptions, the profile bio and LinkedIn text before they are chunked or embedded. The owner's own contact details are kept as data only, never in the search index.
-3. **And cut again from every answer**, streamed ones too, except the owner's own e-mail and phone numbers when they chose to share them (see LinkedIn) (the last 90 characters are held back so a secret split across two pieces is still caught). So data indexed before this existed is still safe to answer from.
+3. **And cut again from every answer**, streamed ones too, except the owner's own e-mail and phone numbers when they chose to share them (see LinkedIn) (the last 90 characters are held back so a secret split across two pieces is still caught).
 4. **The system prompt is watched.** If an answer starts quoting it, the answer is stopped and replaced by the standard refusal; nothing of the quotation is sent. The prompt also tells the model never to describe itself or to output secrets.
 5. **This project's own repository is invisible** (`EXCLUDE_REPOSITORIES`, default `profile-copilot`): not in repository lists, skills, statistics searches or search results, and asking about it gets the standard refusal. Rebuild with `python3 start.py --build-only` to also remove it from the stored data.
 
-Data indexed before layer 2 existed still contains the original text; rebuild it with `cd backend && .venv/bin/python -m app.refresh --full` (stop the API first). The rules are plain patterns, so they are fast and tested (`backend/tests/test_safety.py`), but they are a safety net, not a guarantee: a determined visitor may find a phrasing they miss, and unusual secret formats are not recognised.
+The rules are plain patterns, so they are fast and tested (`backend/tests/test_safety.py`), but they are a safety net, not a guarantee: a determined visitor may find a phrasing they miss, and unusual secret formats are not recognised.
 
 ## Data (`backend/data/`, gitignored)
 

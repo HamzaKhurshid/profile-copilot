@@ -3,10 +3,13 @@ the downloaded model code is fixed, and one visitor cannot keep the model busy w
 
 import common
 import pytest
+import setup_owner
 import start
 
 from app import config, embeddings, main
 from app.config import Settings, private_contact_allowed
+from app.linkedin.compare import differences
+from app.safety import redact
 
 
 @pytest.mark.parametrize("env, owner, allowed", [
@@ -47,3 +50,30 @@ def test_too_many_questions_are_turned_away(client, monkeypatch):
 
 def test_a_very_long_history_is_rejected(client):
     assert client.post("/api/v1/chat", json={"message": "hi", "history": [{"role": "user", "content": "x"}] * 41}).status_code == 422
+
+
+@pytest.mark.parametrize("text", ["call 0300 1234567", "Tel: 030 1234 5678", "my number is 03001234567", "ring 020-7946-0958",
+                                  "WhatsApp: 98765 43210", "Phone 8765 4321 after six"])
+def test_local_phone_numbers_of_other_people_are_removed(text):
+    assert "[removed]" in redact(text)
+
+
+@pytest.mark.parametrize("text", ["released 2024-01-15", "version 0.12.3", "port 8000 and 11434", "id 201015809", "call(100000000)",
+                                  "see /v/0300123456789", "a mobile app with 1500000 users", "0x00000000000"])
+def test_other_numbers_are_left_alone(text):
+    assert redact(text) == text
+
+
+def test_the_owners_own_local_number_survives():
+    assert redact("call 0300 1234567 or 0301 7654321", ["0300 1234567"]) == "call 0300 1234567 or [removed]"
+
+
+@pytest.mark.parametrize("name, first", [("The Octocat", "Octocat"), ("Dr. Jane Roe", "Jane"), ("M. Ali Khan", "Ali"),
+                                         ("Sam Example", "Sam"), ("octocat", "octocat"), ("The", "The")])
+def test_the_default_first_name_skips_titles_and_initials(name, first):
+    assert setup_owner.first_name(name) == first
+
+
+def test_accents_do_not_count_as_a_difference():
+    profile = {"owner": {}, "github": {"name": "Jose Alvarez", "location": "Zurich"}, "linkedin": {"name": "José Álvarez", "location": "Zürich"}}
+    assert differences(profile) == []

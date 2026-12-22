@@ -1,6 +1,6 @@
 """The owner's own contact details, from both profiles, and the fixed reply that lists them.
 
-The owner chose to publish them (SHOW_PRIVATE_CONTACT, on by default). Only these exact values are ever allowed through
+The owner chose to publish them (asked at setup, off unless they say yes; SHOW_PRIVATE_CONTACT overrides). Only these exact values are ever allowed through
 the output filter; every other e-mail or phone number is still removed."""
 
 import re

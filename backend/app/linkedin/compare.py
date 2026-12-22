@@ -3,13 +3,15 @@ name, headline against bio, current employer against GitHub company, and locatio
 is not a difference."""
 
 import re
+import unicodedata
 
 _SUFFIXES = {"inc", "llc", "ltd", "limited", "pvt", "private", "corp", "corporation", "co", "company", "gmbh", "plc", "the", "and"}
 _FILLER = {"and", "the", "at", "of", "for", "with", "in", "a", "an", "to", "on"}
 
 
 def _tokens(text: str, drop: set[str] = frozenset()) -> set[str]:
-    return {t for t in re.findall(r"[a-z0-9]+", (text or "").lower()) if t not in drop and len(t) > 1}
+    plain = "".join(c for c in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(c))  # José is Jose
+    return {t for t in re.findall(r"[a-z0-9]+", plain.lower()) if t not in drop and len(t) > 1}
 
 
 def _same_name(a: str, b: str) -> bool:
