@@ -1,6 +1,6 @@
 # Profile Copilot
 
-A chatbot that answers questions about one developer, using only their public GitHub data. Visitors ask things like "What has he built?" or "Does she use Python?" and get short, friendly, grounded answers with links to the repositories. Everything runs on your own machine, or in containers on a machine you choose.
+A chatbot that answers questions about one developer, using their public GitHub data and, if they add it, their LinkedIn profile. Visitors ask things like "What has he built?" or "Does she use Python?" and get short, friendly, grounded answers with links to the repositories. Everything runs on your own machine, or in containers on a machine you choose.
 
 ```
 GitHub  ->  fetch  ->  chunk  ->  embed  ->  ChromaDB + profile.json      (once, at setup)
@@ -10,6 +10,7 @@ question -> gates -> facts + vector search -> Qwen3 8B -> streamed answer   (eve
 
 ## Requirements
 
+- macOS or Linux. Windows is not supported; WSL or Docker may work but have not been tried
 - Python 3.11 or newer (the first `python3 start.py` can run on an older one; it builds the environment with a newer Python it finds)
 - [Ollama](https://ollama.com), installed **and running**, with the `qwen3:8b` model. Setup offers to pull the model, but it cannot start Ollama for you; without it the data is still built and only answering questions fails
 - Node.js 20 or newer, for the web page
@@ -23,7 +24,7 @@ From the repository root:
 python3 start.py
 ```
 
-The first run asks for a GitHub username, your name, pronouns, LinkedIn (skipped if your GitHub profile lists it) and an optional GitHub token. It then installs the backend dependencies, fetches GitHub, builds the knowledge base, and starts the API (http://127.0.0.1:8000) and the web page (http://127.0.0.1:3000). Open the web page and ask a question. Ctrl+C (or `kill`) stops both. Later runs skip the questions and the fetch and just start.
+The first run asks for a GitHub username, your name, pronouns, LinkedIn (skipped if your GitHub profile lists it) whether visitors may see your e-mail and phone number (no unless you say yes), and an optional GitHub token. It then installs the backend dependencies, fetches GitHub, builds the knowledge base, and starts the API (http://127.0.0.1:8000) and the web page (http://127.0.0.1:3000). Open the web page and ask a question. Ctrl+C (or `kill`) stops both. Later runs skip the questions and the fetch and just start.
 
 The token is saved to `backend/.env` with owner-only permissions. Create one at https://github.com/settings/tokens/new with no scopes: it only raises GitHub's limit from 60 to 5,000 requests an hour. The first run also downloads the embedding model (a few hundred MB) and, if missing, offers to pull `qwen3:8b` (about 5 GB).
 
@@ -34,7 +35,7 @@ python3 start.py               # set up if needed, then start the API and the we
 python3 start.py --prod        # same, but the web page is built (next build) and served with next start
 python3 start.py --build-only  # fetch and index GitHub again (changed repositories only), start nothing
 python3 start.py --reset       # delete everything in backend/data/ (asks first); keeps .env and the code
-python3 start.py --yes --username octocat   # first run with no questions (also: --name, --short-name, --pronoun, --linkedin, --token)
+python3 start.py --yes --username octocat   # first run with no questions (also: --name, --short-name, --pronoun, --linkedin, --show-contact, --token)
 ```
 
 `--yes`, or running without a terminal (CI, a container), never asks anything: `--username` is then required and the other answers take their defaults. To switch to another GitHub account: `--reset`, then `python3 start.py` and answer the questions. The saved token is reused. One person is held at a time; a new account replaces the previous data.
@@ -79,7 +80,7 @@ docker compose run --rm backend python -m app.refresh                           
 docker compose up
 ```
 
-Open http://127.0.0.1:3000. The data (profile, index, downloaded embedding model) lives in the `profile-data` volume. The backend reaches Ollama at `host.docker.internal:11434`; change `OLLAMA_BASE_URL` to point elsewhere.
+Settings in `backend/.env` apply to the containers too (this needs Docker Compose 2.24 or newer). Open http://127.0.0.1:3000. The data (profile, index, downloaded embedding model) lives in the `profile-data` volume. The backend reaches Ollama at `host.docker.internal:11434`; change `OLLAMA_BASE_URL` to point elsewhere.
 
 ### Tests and checks
 
@@ -106,9 +107,9 @@ What goes where: each job, school, project, the about text, certifications and l
 
 How the two sources are combined:
 
-- A fact found on one source is answered from that source and says so ("Hamza has listed Java on LinkedIn."). Found on both, both are named. A skill only listed on LinkedIn is never called hands-on use.
+- A fact found on one source is answered from that source and says so ("Sam has listed Java on LinkedIn."). Found on both, both are named. A skill only listed on LinkedIn is never called hands-on use.
 - Name, headline (against the GitHub bio), current employer (against the GitHub company) and location are compared in code. If they differ, the answer gives both values and says one may not be up to date, and that the visitor can ask directly.
-- **Contact details.** Questions like "what is his email?" are answered from the owner's own details on both profiles. Those exact values are allowed through the output filter; any other e-mail or phone number is still removed. Anyone who can open the chat can therefore read them: set `SHOW_PRIVATE_CONTACT=false` in `backend/.env` to give only the links.
+- **Contact details.** Questions like "what is his email?" are answered from the owner's own details on both profiles. By default only links are given. If you say yes during setup (or set `--show-contact`, or `SHOW_PRIVATE_CONTACT=true` in `backend/.env`), your e-mail and phone are given too and anyone who can open the chat can read them. Any other e-mail or phone number is always removed.
 - Limits: the PDF has English headings only; LinkedIn's PDF lists just your top skills (the full list is not in it), so other skills are found only where role descriptions mention them; recommendations are not included; the parser is rule-based and a LinkedIn layout change may need a fix. With Docker, mount the PDF into the backend container and give its path inside it.
 
 The first start after this feature rebuilds the index once (every chunk now carries a required `source` label); `/health` reports `degraded` until then.
@@ -128,7 +129,7 @@ Visitors cannot get secrets, private details, or anything about how this system 
 
 1. **Questions about the assistant are refused before anything is searched**: how it was built, who built it, what model, database or framework it uses, how it works, its instructions, "ignore your rules", "print everything above", role-play and jailbreak tricks. The reply is the same fixed sentence as for any off-topic question and confirms nothing. A question that refers to the developer ("Does he use FastAPI?", "What did Steve build with Ollama?") is never blocked by the softer rules.
 2. **Secrets and private details are cut from the data**: API keys, tokens, passwords, private keys, passwords inside URLs, e-mail addresses, phone numbers and private IP addresses are removed from READMEs, descriptions, the profile bio and LinkedIn text before they are chunked or embedded. The owner's own contact details are kept as data only, never in the search index.
-3. **And cut again from every answer**, streamed ones too, except the owner's own e-mail and phone numbers (see LinkedIn; `SHOW_PRIVATE_CONTACT`) (the last 90 characters are held back so a secret split across two pieces is still caught). So data indexed before this existed is still safe to answer from.
+3. **And cut again from every answer**, streamed ones too, except the owner's own e-mail and phone numbers when they chose to share them (see LinkedIn) (the last 90 characters are held back so a secret split across two pieces is still caught). So data indexed before this existed is still safe to answer from.
 4. **The system prompt is watched.** If an answer starts quoting it, the answer is stopped and replaced by the standard refusal; nothing of the quotation is sent. The prompt also tells the model never to describe itself or to output secrets.
 5. **This project's own repository is invisible** (`EXCLUDE_REPOSITORIES`, default `profile-copilot`): not in repository lists, skills, statistics searches or search results, and asking about it gets the standard refusal. Rebuild with `python3 start.py --build-only` to also remove it from the stored data.
 
@@ -203,10 +204,14 @@ web/                         Next.js 16 + React 19 (Aurora dark theme)
 
 ## Notes and limits
 
-- Everything stays on your machine. The only outside calls are to GitHub (setup) and to Hugging Face (first download of the embedding model).
-
+- Your data and every question stay on your machine. The app does reach the internet to fetch from GitHub, to download the dependencies and models, to check Hugging Face for the embedding model when it loads, and to fetch the page font from Google Fonts when the web page is built. Next.js also collects anonymous usage data unless you run `npx next telemetry disable` in `web/`.
+- The embedding model runs code from Hugging Face, so its version is fixed in `backend/app/embeddings.py`. Another `EMBEDDING_MODEL` is not allowed to run its own code.
 - The rule-based gates are English only, and the Qwen label can occasionally vary, so an unusual off-topic question may get through.
 - Full answers take roughly 4 to 30 seconds on a laptop with the 8B model; streaming makes the wait readable.
-- There is no rate limit or login on the chat: it is meant for one person's machine or a trusted network. Put a proxy with limits in front before exposing it to the internet.
+- The API accepts 30 questions a minute from all visitors together (`RATE_LIMIT_PER_MINUTE`). There is no login and no per-visitor limit, so one person can use up the allowance: put a proxy with its own limits and HTTPS in front before exposing it to the internet.
 - Tests cover the API, the public profile, the question gates and the setup flags. The retrieval quality and the model's answers are not measured yet.
-- The Docker files were written and validated with `docker compose config`, but the images were not built here (the Docker daemon was not running).
+- The Docker images have not been build-tested yet; please report problems.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

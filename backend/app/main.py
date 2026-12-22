@@ -4,6 +4,8 @@ from here: it only happens through start.py."""
 import json
 import logging
 import threading
+import time
+from collections import deque
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -31,7 +33,7 @@ class Turn(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
-    history: list[Turn] = []  # the browser keeps the conversation and sends it back
+    history: list[Turn] = Field(default=[], max_length=40)  # the browser keeps the conversation and sends it back
 
 
 UNAVAILABLE = "The assistant is unavailable right now."  # the only thing a visitor is ever told about a failure
@@ -71,8 +73,31 @@ async def invalid(_: Request, exc: RequestValidationError):
     return error(422, "invalid_request", "That message could not be read. Keep it between 1 and 2,000 characters.")
 
 
+_rate_lock = threading.Lock()
+
+
+def too_many(request: Request) -> JSONResponse | None:
+    """One limit for all visitors together: the web page forwards every question, so the API cannot tell them apart.
+    It keeps a public deployment from queueing unlimited work for the model."""
+    limit = get_settings().rate_limit_per_minute
+    if limit <= 0:
+        return None
+    with _rate_lock:
+        if not hasattr(request.app.state, "asked"):
+            request.app.state.asked = deque()
+        asked, now = request.app.state.asked, time.monotonic()
+        while asked and now - asked[0] >= 60:
+            asked.popleft()
+        if len(asked) >= limit:
+            return error(429, "too_many_requests", "Too many questions right now. Please try again in a minute.")
+        asked.append(now)
+    return None
+
+
 @app.post("/api/v1/chat")
 def chat(body: ChatRequest, request: Request):
+    if limited := too_many(request):
+        return limited
     try:
         result = request.app.state.chat.answer(body.message, [t.model_dump() for t in body.history])
     except (NotReady, LLMUnavailable) as e:
@@ -83,6 +108,8 @@ def chat(body: ChatRequest, request: Request):
 
 @app.post("/api/v1/chat/stream")
 def chat_stream(body: ChatRequest, request: Request):
+    if limited := too_many(request):
+        return limited
     service: ChatService = request.app.state.chat
     history = [t.model_dump() for t in body.history]
 

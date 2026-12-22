@@ -41,6 +41,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--pronoun", choices=("he", "she", "they"), help="pronouns the assistant uses (default: they)")
     group.add_argument("--linkedin", help="LinkedIn link (default: the one on the GitHub profile, if any)")
     group.add_argument("--linkedin-pdf", nargs="?", const="", help="full path to your LinkedIn profile saved as PDF (LinkedIn: More > Save to PDF); adds LinkedIn answers")
+    group.add_argument("--show-contact", action="store_true", help="let visitors see your e-mail and phone number (default: only links)")
     group.add_argument("--token", help="GitHub token (or set GITHUB_TOKEN); raises GitHub's limit from 60 to 5,000 requests an hour")
 
 
@@ -74,7 +75,7 @@ def run(args: argparse.Namespace, assume_yes: bool = False) -> dict:
     env = read_env()
     token = args.token or os.environ.get("GITHUB_TOKEN") or env.get("GITHUB_TOKEN", "")
     if interactive:
-        print("\nLet's set up your portfolio assistant. Nothing leaves this computer except calls to GitHub.\n")
+        print("\nLet's set up your portfolio assistant. Your data stays on this computer.\n")
     elif not args.username:
         sys.exit("No GitHub username. Run `python3 start.py` in a terminal to be asked, or pass --username <name>.")
 
@@ -141,6 +142,11 @@ def run(args: argparse.Namespace, assume_yes: bool = False) -> dict:
 
     pdf = ask_pdf(args.linkedin_pdf, interactive)
 
+    show_contact = args.show_contact
+    if interactive and not show_contact:
+        print("\nYour GitHub and LinkedIn data may include your e-mail address and phone number. Anyone who can open the chat could read them.")
+        show_contact = ask("Let the assistant give them to visitors? (y/N)", "n", True).lower().startswith("y")
+
     if interactive and not token:
         print("\nA GitHub token is optional. Without one GitHub allows 60 requests an hour, which is enough for a first run.")
         token = getpass.getpass("GitHub token (press Enter to skip): ").strip()
@@ -152,6 +158,8 @@ def run(args: argparse.Namespace, assume_yes: bool = False) -> dict:
     owner = {"github_username": user["login"], "name": full_name, "short_name": short_name, "pronoun": pronoun, "linkedin": linkedin}
     if pdf:
         owner["linkedin_pdf"] = str(pdf)
+    if show_contact:
+        owner["show_private_contact"] = True
     DATA.mkdir(exist_ok=True)
     SETTINGS.write_text(json.dumps(owner, indent=2))
     print("Saved the answers to backend/data/settings.json.")

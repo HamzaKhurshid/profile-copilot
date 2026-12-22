@@ -192,7 +192,7 @@ class _LLM:
 
 def test_the_assistant_answers_a_contact_question_from_code(monkeypatch):
     monkeypatch.setattr(chat_module, "read_profile", lambda: PROFILE)
-    service = ChatService(Settings(), Retriever(Settings(), _Embedder(), _Store(), _LLM()), _LLM())
+    service = ChatService(Settings(show_private_contact=True), Retriever(Settings(), _Embedder(), _Store(), _LLM()), _LLM())
     reply = service.answer("what is his phone number?", [])
     assert reply["query_type"] == "contact" and "+44 7700 900123" in reply["answer"]
     streamed = "".join(d["text"] for name, d in service.stream("what is his email?", []) if name == "token")

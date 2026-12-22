@@ -104,6 +104,9 @@ def main() -> int:
     if known.help:
         print(__doc__)
         return 0
+    if os.name == "nt":
+        print("This app runs on macOS and Linux. On Windows, try it inside WSL or with Docker (see README.md).")
+        return 1
 
     forward = (["--reset"] if known.reset else []) + (["--build-only"] if known.build_only else []) + rest
     if known.reset or known.build_only:  # nothing to run: hand over to the backend script

@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 
-from app.config import PRONOUNS, Settings
+from app.config import PRONOUNS, Settings, private_contact_allowed
 from app.contact import allowed_values, contact_reply
 from app.knowledge.store import INDEX_SCHEMA, read_profile
 from app.llm import LLMUnavailable, OllamaLLM
@@ -113,7 +113,7 @@ class ChatService:
         if kind == "unknown_technology":
             return self._unknown_technology(profile, retrieved.facts)
         if kind == "contact":
-            return contact_reply(profile, self.settings.show_private_contact)
+            return contact_reply(profile, private_contact_allowed(self.settings))
         if kind == "skills_sources":
             return retrieved.facts
         return self._no_evidence(profile)  # "unknown" and anything without evidence: send them to the owner
@@ -150,7 +150,7 @@ class ChatService:
 
     def answer(self, question: str, history: list[dict]) -> dict:
         profile, retrieved, chunks, messages = self.prepare(question, history)
-        allow = allowed_values(profile, self.settings.show_private_contact)
+        allow = allowed_values(profile, private_contact_allowed(self.settings))
         if messages is None:
             return {"answer": redact(self._reply_without_model(retrieved, profile), allow), "sources": [], "query_type": retrieved.query_type}
         try:
@@ -166,7 +166,7 @@ class ChatService:
     def stream(self, question: str, history: list[dict]) -> Iterator[tuple[str, dict]]:
         profile, retrieved, chunks, messages = self.prepare(question, history)
         yield "sources", {"sources": self.sources(chunks), "query_type": retrieved.query_type}
-        allow = allowed_values(profile, self.settings.show_private_contact)
+        allow = allowed_values(profile, private_contact_allowed(self.settings))
         if messages is None:
             yield "token", {"text": redact(self._reply_without_model(retrieved, profile), allow)}
             yield "done", {}

@@ -1,3 +1,5 @@
+from collections import deque
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -49,4 +51,5 @@ def client(monkeypatch):
     (which would load the embedding model) never runs."""
     monkeypatch.setattr(main, "read_profile", lambda: PROFILE)
     main.app.state.chat, main.app.state.llm, main.app.state.store = FakeChat(), FakeLLM(), FakeStore()
+    main.app.state.asked = deque()  # a fresh rate-limit window for every test
     return TestClient(main.app)

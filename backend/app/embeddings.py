@@ -8,6 +8,12 @@ DOCUMENT_PREFIX = "search_document: "
 QUERY_PREFIX = "search_query: "
 PREPROCESSING_VERSION = "nomic-prefix-v1"
 
+# Nomic's model runs code downloaded from Hugging Face, so both repositories are fixed to reviewed versions:
+# a later change there never runs on anyone's computer by itself. Update them together.
+NOMIC_MODEL = "nomic-ai/nomic-embed-text-v1.5"
+NOMIC_REVISION = "e9b6763023c676ca8431644204f50c2b100d9aab"
+NOMIC_CODE_REVISION = "7710840340a098cfb869c4f65e87cf2b1b70caca"  # nomic-ai/nomic-bert-2048
+
 
 class EmbeddingError(Exception):
     """The embedding model could not run. Always fatal: nothing can be indexed or searched without it."""
@@ -26,8 +32,11 @@ class Embedder:
             if self._model is None:
                 from sentence_transformers import SentenceTransformer
 
-                # Nomic ships its own model code, so Sentence Transformers must be allowed to run it.
-                self._model = SentenceTransformer(self.model_name, trust_remote_code=True)
+                if self.model_name == NOMIC_MODEL:
+                    code = {"code_revision": NOMIC_CODE_REVISION}
+                    self._model = SentenceTransformer(self.model_name, trust_remote_code=True, revision=NOMIC_REVISION, model_kwargs=code, config_kwargs=dict(code))
+                else:  # another model named in EMBEDDING_MODEL is never allowed to run its own code
+                    self._model = SentenceTransformer(self.model_name, trust_remote_code=False)
         return self._model
 
     @property

@@ -45,7 +45,8 @@ class Settings(BaseSettings):
 
     # Repositories the assistant must know nothing about (this project itself, by default). Comma-separated names.
     exclude_repositories: str = "profile-copilot"
-    show_private_contact: bool = True  # may the assistant give the owner's own e-mail and phone (from GitHub and LinkedIn)? Others' are always removed
+    show_private_contact: bool = False  # set only to override the setup answer; see private_contact_allowed()
+    rate_limit_per_minute: int = 30  # questions accepted per minute, all visitors together; 0 = no limit
     enable_docs: bool = False  # /docs and /openapi.json describe the whole API: off unless asked for (ENABLE_DOCS=true)
 
     app_host: str = "127.0.0.1"
@@ -72,3 +73,11 @@ def load_owner() -> dict | None:
         return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def private_contact_allowed(settings: Settings) -> bool:
+    """May the assistant give the owner's own e-mail and phone? No, unless the owner said so during setup.
+    SHOW_PRIVATE_CONTACT in the environment or backend/.env, when set, wins over that answer."""
+    if "show_private_contact" in settings.model_fields_set:
+        return settings.show_private_contact
+    return bool((load_owner() or {}).get("show_private_contact"))

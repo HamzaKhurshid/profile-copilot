@@ -36,8 +36,6 @@ VENV_PY = VENV / "bin" / "python"
 REQ = BACKEND / "requirements.txt"
 HASH = BACKEND / ".requirements.hash"
 MIN_PYTHON = (3, 11)
-MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:8b")
-OLLAMA = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
 
 
 # ---------------------------------------------------------------- environment
@@ -78,7 +76,21 @@ def ensure_venv() -> None:
     HASH.write_text(wanted)
 
 
+def ollama_target() -> tuple[str, str]:
+    """The model and Ollama address the API will use: backend/.env wins over the environment."""
+    env = merged_env()
+    return env.get("OLLAMA_MODEL") or "qwen3:8b", env.get("OLLAMA_BASE_URL") or "http://localhost:11434"
+
+
+def unsupported() -> str:
+    """Why this computer cannot run the app, or "" when it can."""
+    if os.name == "nt":
+        return "This app runs on macOS and Linux. On Windows, try it inside WSL or with Docker (see README.md)."
+    return ""
+
+
 def ollama_ready(interactive: bool) -> bool:
+    MODEL, OLLAMA = ollama_target()
     try:
         with urllib.request.urlopen(f"{OLLAMA}/api/tags", timeout=3) as response:
             names = [m["name"] for m in json.load(response).get("models", [])]
@@ -210,6 +222,9 @@ def main() -> int:
     setup_owner.add_arguments(parser)
     args = parser.parse_args()
 
+    if problem := unsupported():
+        print(problem)
+        return 1
     if args.reset:
         return reset(args.yes)
     if args.serve:

@@ -65,3 +65,16 @@ def test_enter_skips_the_question(monkeypatch):
     monkeypatch.setattr("builtins.input", lambda *_: "")
     assert setup_owner.ask_pdf(None, True) is None
     assert setup_owner.ask_pdf(None, False) is None  # no terminal: nothing is asked
+
+
+def _setup_with(tmp_path, monkeypatch, *argv):
+    monkeypatch.setattr(setup_owner, "DATA", tmp_path)
+    monkeypatch.setattr(setup_owner, "SETTINGS", tmp_path / "settings.json")
+    monkeypatch.setattr(setup_owner, "read_env", lambda: {})
+    monkeypatch.setattr(setup_owner, "github_get", lambda path, token="": {"login": "octocat", "name": "The Octocat", "public_repos": 8})
+    return setup_owner.run(parse("--username", "octocat", "--linkedin", "https://linkedin.com/in/o", *argv), assume_yes=True)
+
+
+def test_email_and_phone_are_not_shared_unless_asked_for(tmp_path, monkeypatch):
+    assert "show_private_contact" not in _setup_with(tmp_path, monkeypatch)
+    assert _setup_with(tmp_path, monkeypatch, "--show-contact")["show_private_contact"] is True

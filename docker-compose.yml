@@ -9,10 +9,11 @@
 services:
   backend:
     build: ./backend
+    env_file:
+      - path: ./backend/.env  # optional: token, model, SHOW_PRIVATE_CONTACT, EXCLUDE_REPOSITORIES, rate limit
+        required: false
     environment:
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
-      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}  # inside a container, localhost is not your computer
       CORS_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
     extra_hosts:
       - "host.docker.internal:host-gateway"

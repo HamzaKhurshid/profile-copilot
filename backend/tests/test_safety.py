@@ -69,7 +69,7 @@ def test_private_contact_details_are_removed(text, leaked):
         "api_key: <your key here>",
         "It has 745 followers and 12 repositories, last pushed 18 December 2026.",
         "Built with Python 3.12, NumPy 2.5.5 and 8192 tokens of context.",
-        "Open https://www.linkedin.com/in/hamzakhurshidbutt/ for more.",
+        "Open https://www.linkedin.com/in/samexample/ for more.",
     ],
 )
 def test_ordinary_text_is_left_alone(text):
