@@ -233,7 +233,8 @@ To update the data: `python3 start.py --build-only`, then steps 4 and 5 again.
 - **Daily limit:** Cloudflare's free allowance was enough for roughly 300 full answers a day with Gemma 4 26B when this was written. After that, visitors are asked to come back tomorrow.
 - A hosted API without `CHAT_API_KEY` refuses every question.
 - **Security headers** (`web/next.config.mjs`): Content-Security-Policy, X-Frame-Options, X-Content-Type-Options, Referrer-Policy and Permissions-Policy. Visitors can still see their own chat in their browser's network tab, as on any website.
-- Pushing to GitHub does not update the site: repeat steps 4 and 5.
+- **Do not connect the Vercel projects to your GitHub repository.** If Vercel connected them by itself, run `npx vercel git disconnect --cwd deploy/api` and the same for `deploy/web`. Otherwise every push replaces the working site with an empty one ("404 not found"), because the published folders are not in Git. To update the site, repeat steps 4 and 5.
+- **Site broken after a publish?** `npx vercel rollback <address of the last working deployment> --cwd deploy/web` (or `deploy/api`) brings it back. After a rollback, new deployments do not go live by themselves: publish, then run `npx vercel promote <address of the new deployment>` once.
 
 </details>
 
