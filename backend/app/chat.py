@@ -11,6 +11,7 @@ from app.knowledge.store import INDEX_SCHEMA, read_profile
 from app.llm import AllowanceUsed, LLMUnavailable, OllamaLLM
 from app.retrieval import Retrieved, Retriever
 from app.safety import PromptLeakGuard, StreamGuard, hide_excluded, redact
+from app.tracing import NO_TRACE, NoTrace, Tracer
 
 PROMPT = (Path(__file__).parent / "prompts" / "assistant.txt").read_text(encoding="utf-8")
 DOC_LABELS = {"repository_readme": "README of", "repository_summary": "summary of", "profile_readme": "GitHub profile README", "profile_summary": "GitHub profile summary",
@@ -40,8 +41,8 @@ class NotReady(Exception):
 
 
 class ChatService:
-    def __init__(self, settings: Settings, retriever: Retriever, llm: OllamaLLM):
-        self.settings, self.retriever, self.llm = settings, retriever, llm
+    def __init__(self, settings: Settings, retriever: Retriever, llm: OllamaLLM, tracer: Tracer | None = None):
+        self.settings, self.retriever, self.llm, self.tracer = settings, retriever, llm, tracer or Tracer()
 
     # ---------- prompt ----------
 
@@ -129,7 +130,7 @@ class ChatService:
 
     # ---------- answering ----------
 
-    def prepare(self, question: str, history: list[dict]) -> tuple[dict, Retrieved, list[dict], list[dict] | None]:
+    def prepare(self, question: str, history: list[dict], trace: NoTrace = NO_TRACE) -> tuple[dict, Retrieved, list[dict], list[dict] | None]:
         profile = read_profile()
         if not profile or self.retriever.store.count() == 0:
             raise NotReady("The knowledge base is empty. Run `python3 start.py` to fetch the GitHub data.")
@@ -137,7 +138,7 @@ class ChatService:
             raise NotReady("The index is from an older version. Run `python3 start.py --build-only` once to rebuild it.")
         profile = hide_excluded(profile, self.settings.excluded_repositories)
         history = [m for m in history if m.get("role") in ("user", "assistant")][-self.settings.history_turns * 2 :]
-        retrieved = self.retriever.retrieve(question, profile, history)
+        retrieved = self.retriever.retrieve(question, profile, history, trace)
         chunks = self.retriever.select(retrieved)
         if retrieved.query_type in NO_MODEL or (not retrieved.facts.strip() and not chunks):
             return profile, retrieved, [], None
@@ -157,19 +158,23 @@ class ChatService:
             out.append({"repository": meta.get("repo") or None, "type": meta.get("doc_type"), "section": meta.get("section"), "url": meta.get("url"), "source": meta.get("source", "github")})
         return out
 
-    def answer(self, question: str, history: list[dict]) -> dict:
-        try:
-            return self._answer(question, history)
-        except AllowanceUsed:
-            return {"answer": self._resting(), "sources": [], "query_type": "resting"}
+    def answer(self, question: str, history: list[dict], session_id: str | None = None) -> dict:
+        with self.tracer.start(question, session_id) as trace:
+            try:
+                result = self._answer(question, history, trace)
+            except AllowanceUsed:
+                result = {"answer": self._resting(), "sources": [], "query_type": "resting"}
+            trace.note(query_type=result["query_type"])
+            trace.say(result["answer"])
+            return result
 
-    def _answer(self, question: str, history: list[dict]) -> dict:
-        profile, retrieved, chunks, messages = self.prepare(question, history)
+    def _answer(self, question: str, history: list[dict], trace: NoTrace) -> dict:
+        profile, retrieved, chunks, messages = self.prepare(question, history, trace)
         allow = allowed_values(profile, private_contact_allowed(self.settings))
         if messages is None:
             return {"answer": redact(self._reply_without_model(retrieved, profile), allow), "sources": [], "query_type": retrieved.query_type}
         try:
-            text = self.llm.chat(messages)
+            text = trace.chat("write-answer", self.llm, messages)
         except AllowanceUsed:
             raise
         except LLMUnavailable:
@@ -180,16 +185,25 @@ class ChatService:
             return {"answer": self._off_topic(profile), "sources": [], "query_type": "off_topic"}  # it started reciting its instructions
         return {"answer": redact(text, allow), "sources": self.sources(chunks), "query_type": retrieved.query_type}
 
-    def stream(self, question: str, history: list[dict]) -> Iterator[tuple[str, dict]]:
+    def stream(self, question: str, history: list[dict], session_id: str | None = None) -> Iterator[tuple[str, dict]]:
+        with self.tracer.start(question, session_id) as trace:
+            for name, data in self._events(question, history, trace):
+                if name == "sources":
+                    trace.note(query_type=data["query_type"])
+                elif name == "token":
+                    trace.say(data["text"])
+                yield name, data
+
+    def _events(self, question: str, history: list[dict], trace: NoTrace) -> Iterator[tuple[str, dict]]:
         try:
-            yield from self._stream(question, history)
+            yield from self._stream(question, history, trace)
         except AllowanceUsed:  # always before the first word: a started answer is allowed to finish
             yield "sources", {"sources": [], "query_type": "resting"}
             yield "token", {"text": self._resting()}
             yield "done", {}
 
-    def _stream(self, question: str, history: list[dict]) -> Iterator[tuple[str, dict]]:
-        profile, retrieved, chunks, messages = self.prepare(question, history)
+    def _stream(self, question: str, history: list[dict], trace: NoTrace) -> Iterator[tuple[str, dict]]:
+        profile, retrieved, chunks, messages = self.prepare(question, history, trace)
         yield "sources", {"sources": self.sources(chunks), "query_type": retrieved.query_type}
         allow = allowed_values(profile, private_contact_allowed(self.settings))
         if messages is None:
@@ -198,7 +212,7 @@ class ChatService:
             return
         guard = StreamGuard(self._guard(messages[0]["content"], profile), allow)
         sent = False
-        for token in self.llm.stream(messages):
+        for token in trace.stream("write-answer", self.llm, messages):
             if safe := guard.feed(token):
                 sent = True
                 yield "token", {"text": safe}

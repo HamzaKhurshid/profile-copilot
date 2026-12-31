@@ -21,6 +21,16 @@ class OllamaLLM:
         self.settings = settings
         self.http = httpx.Client(base_url=settings.ollama_base_url, timeout=httpx.Timeout(settings.ollama_timeout, connect=5.0), transport=transport)
 
+    @property
+    def model(self) -> str:
+        return self.settings.ollama_model
+
+    @staticmethod
+    def _count(reply: dict, usage: dict | None) -> None:
+        """Put the token counts of a reply into `usage`, when the caller asked for them."""
+        if usage is not None and "eval_count" in reply:
+            usage.update(input=reply.get("prompt_eval_count", 0), output=reply["eval_count"])
+
     def _payload(self, messages: list[dict], stream: bool, max_tokens: int | None = None) -> dict:
         s = self.settings
         return {
@@ -29,15 +39,17 @@ class OllamaLLM:
             "options": {"temperature": s.ollama_temperature, "num_ctx": s.ollama_num_ctx, "num_predict": max_tokens or s.ollama_max_tokens},
         }  # fmt: skip
 
-    def chat(self, messages: list[dict], max_tokens: int | None = None) -> str:
+    def chat(self, messages: list[dict], max_tokens: int | None = None, usage: dict | None = None) -> str:
         try:
             response = self.http.post("/api/chat", json=self._payload(messages, False, max_tokens))
             response.raise_for_status()
-            return response.json()["message"]["content"].strip()
+            reply = response.json()
+            self._count(reply, usage)
+            return reply["message"]["content"].strip()
         except (httpx.HTTPError, KeyError, ValueError) as error:
             raise LLMUnavailable(f"Ollama could not answer ({type(error).__name__}). Is it running with `{self.settings.ollama_model}` pulled?") from error
 
-    def stream(self, messages: list[dict]) -> Iterator[str]:
+    def stream(self, messages: list[dict], usage: dict | None = None) -> Iterator[str]:
         try:
             with self.http.stream("POST", "/api/chat", json=self._payload(messages, True)) as response:
                 response.raise_for_status()
@@ -48,6 +60,7 @@ class OllamaLLM:
                     if token := part.get("message", {}).get("content"):
                         yield token
                     if part.get("done"):
+                        self._count(part, usage)
                         return
         except (httpx.HTTPError, ValueError) as error:
             raise LLMUnavailable(f"Ollama stopped answering ({type(error).__name__}).") from error

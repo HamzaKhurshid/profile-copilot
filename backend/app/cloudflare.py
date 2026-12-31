@@ -63,6 +63,16 @@ class CloudflareLLM:
     def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None):
         self.settings, self.client = settings, _Client(settings, transport)
 
+    @property
+    def model(self) -> str:
+        return self.settings.cloudflare_model
+
+    @staticmethod
+    def _count(reply: dict, usage: dict | None) -> None:
+        """Put the token counts of a reply into `usage`, when the caller asked for them."""
+        if usage is not None and (counts := reply.get("usage")):
+            usage.update(input=counts.get("prompt_tokens") or 0, output=counts.get("completion_tokens") or 0)
+
     def _payload(self, messages: list[dict], stream: bool, max_tokens: int | None = None) -> dict:
         s = self.settings
         return {
@@ -70,17 +80,18 @@ class CloudflareLLM:
             "chat_template_kwargs": {"enable_thinking": False},  # thinking would use up the 8 tokens of the off-topic check and leave no label
         }  # fmt: skip
 
-    def chat(self, messages: list[dict], max_tokens: int | None = None) -> str:
+    def chat(self, messages: list[dict], max_tokens: int | None = None, usage: dict | None = None) -> str:
         reply = self.client.post("/chat/completions", self._payload(messages, False, max_tokens))
         try:
             text = (reply["choices"][0]["message"]["content"] or "").strip()
         except (KeyError, IndexError, TypeError) as error:
             raise LLMUnavailable("Cloudflare sent a reply without an answer.") from error
+        self._count(reply, usage)
         if not text:
             raise LLMUnavailable("Cloudflare sent an empty answer.")
         return text
 
-    def stream(self, messages: list[dict]) -> Iterator[str]:
+    def stream(self, messages: list[dict], usage: dict | None = None) -> Iterator[str]:
         response = self.client.open("/chat/completions", self._payload(messages, True))
         sent = False
         try:
@@ -93,6 +104,7 @@ class CloudflareLLM:
                 part = json.loads(data)
                 if part.get("error") or part.get("errors"):
                     raise LLMUnavailable("Cloudflare stopped in the middle of an answer.")
+                self._count(part, usage)
                 choices = part.get("choices") or [{}]
                 if token := (choices[0].get("delta") or {}).get("content"):
                     sent = True

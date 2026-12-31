@@ -11,6 +11,7 @@ export type Profile = {
   heading_possessive: string; // "his", "her" or "their"
   contact_label: string;
   contact_url: string;
+  questions_recorded: boolean; // true when the API keeps a record of each question, so the page must say so
 };
 
 // Shown when the API is not reachable or has no profile yet.
@@ -21,6 +22,7 @@ const FALLBACK: Profile = {
   heading_possessive: "their",
   contact_label: "GitHub",
   contact_url: "",
+  questions_recorded: false,
 };
 
 // cache() makes the layout and the page share one request per page view.

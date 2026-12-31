@@ -58,6 +58,7 @@ h1 em { display: block; font-style: normal; padding-bottom: 0.06em; background: 
 .send { display: grid; place-items: center; flex: none; width: 46px; height: 46px; border-radius: 15px; background: linear-gradient(135deg, var(--cyan), var(--violet)); color: #0b0820; font-size: 1.3125rem; transition: transform 0.25s var(--ease), opacity 0.2s; }
 .send:hover:not(:disabled) { transform: translateY(-2px); }
 .send:disabled { opacity: 0.45; }
+.notice { margin: 12px 0 0; color: var(--muted); font-size: 0.8125rem; text-align: center; text-wrap: balance; }
 
 .suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 28px; }
 

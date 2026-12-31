@@ -9,6 +9,7 @@ from app.knowledge.markdown import count_tokens
 from app.linkedin.compare import current_employer, differences, sentence
 from app.knowledge.technologies import find_technology, technologies_in_question
 from app.safety import asks_about_assistant, mentions_excluded
+from app.tracing import NO_TRACE, NoTrace
 
 if TYPE_CHECKING:  # the hosted version has neither library installed
     from app.embeddings import Embedder
@@ -133,7 +134,7 @@ def classify(question: str, repo_names: list[str], has_linkedin: bool = False) -
     return "general", False
 
 
-def llm_classify(llm, question: str, repo_names: list[str] | None = None) -> str:
+def llm_classify(llm, question: str, repo_names: list[str] | None = None, trace: NoTrace = NO_TRACE) -> str:
     """A tiny, fast Qwen call (no evidence, a few tokens) for questions the rules cannot place.
     Its main job is to catch off-topic questions before the expensive answer call."""
     prompt = (
@@ -152,7 +153,7 @@ def llm_classify(llm, question: str, repo_names: list[str] | None = None) -> str
         + f"Question: {question}"
     )
     try:
-        label = llm.chat([{"role": "user", "content": prompt}], max_tokens=8).strip().lower().split()[0].strip(".,'\"`")
+        label = trace.chat("topic-check", llm, [{"role": "user", "content": prompt}], max_tokens=8).strip().lower().split()[0].strip(".,'\"`")
     except Exception:  # noqa: BLE001 - classification is a bonus, never a reason to fail
         return "general"
     return label if label in TYPES else "general"
@@ -330,7 +331,7 @@ class Retriever:
         rest = LINKEDIN_WORD.sub("", question)
         return bool(CONTACT.search(rest)) or not (SKILLS.search(rest) or CAREER.search(rest))
 
-    def retrieve(self, question: str, profile: dict, history: list[dict] | None = None) -> Retrieved:
+    def retrieve(self, question: str, profile: dict, history: list[dict] | None = None, trace: NoTrace = NO_TRACE) -> Retrieved:
         repo_names = [r["name"] for r in profile["repositories"]]
         owner_name = (profile["owner"].get("short_name") or "").lower()
         excluded = self.settings.excluded_repositories
@@ -364,12 +365,12 @@ class Retriever:
         if self.llm is not None:
             # A cheap check on EVERY question: naming a technology ("java") or a repository does not by itself
             # make a question about the developer.
-            alone = llm_classify(self.llm, question, repo_names)
+            alone = llm_classify(self.llm, question, repo_names, trace)
             if alone == "off_topic" and not FOLLOW_UP.search(question) and not about_the_person:
                 # Judged on what the visitor typed, NOT on the borrowed previous question: otherwise "what is
                 # germany like?" asked after a project question looks like a project question.
                 return Retrieved("off_topic", "", [])
-            label = alone if search_text == question else llm_classify(self.llm, search_text, repo_names)
+            label = alone if search_text == question else llm_classify(self.llm, search_text, repo_names, trace)
             if label == "off_topic" and not about_the_person:
                 return Retrieved("off_topic", "", [])  # no search, no evidence, no long prompt
             if not confident:
@@ -389,7 +390,7 @@ class Retriever:
             if not any(h for t in absent.split(",") for h in self.store.keyword(t.strip(), 3) if not hidden(h)):
                 return Retrieved("unknown_technology", absent, [])
             facts = "\n".join(l for l in facts.split("\n") if not l.startswith("UNKNOWN_TECHNOLOGY:"))
-        vector = self.embedder.embed_query(search_text)
+        vector = trace.embed("embed-question", self.embedder, search_text)
         hits = [h for h in self.store.search(vector, 3 if query_type in ("project_discovery", "technology_skills") else self.settings.top_k, where) if not hidden(h)]
         seen = {h["id"] for h in hits}
         if query_type == "career" and has_linkedin:
@@ -415,6 +416,7 @@ class Retriever:
             if query_type == "career" and hit["meta"].get("source") == "linkedin":
                 hit["score"] += 0.08
         hits.sort(key=lambda h: -h["score"])
+        trace.search(search_text, hits)
         return Retrieved(query_type, facts, hits, max((h["score"] for h in hits), default=0.0), keyword)
 
     def select(self, retrieved: Retrieved) -> list[dict]:

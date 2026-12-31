@@ -24,6 +24,12 @@ function historyFrom(turns: Turn[]) {
     ]);
 }
 
+// A random name for one conversation, so its questions can be grouped. It says nothing about the visitor.
+// (crypto.randomUUID is missing on plain http pages, getRandomValues is not.)
+function newSessionId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 type Source = { name: string; url: string | null };
 
 // One link per source page, named after the repository.
@@ -61,6 +67,7 @@ export default function Chat({ profile }: { profile: Profile }) {
   const [draft, setDraft] = useState("");
   const nextId = useRef(0);
   const conversation = useRef(0);
+  const session = useRef(""); // made with the first question of a conversation
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const busy = turns.some((t) => t.status === "waiting" || t.status === "streaming");
@@ -77,6 +84,7 @@ export default function Chat({ profile }: { profile: Profile }) {
     const thisConversation = conversation.current;
     setTurns([...earlier, { id, question: text, status: "waiting" }]);
     setDraft("");
+    if (profile.questions_recorded) session.current ||= newSessionId();
 
     const update = (change: Partial<Turn>) => {
       if (conversation.current !== thisConversation) return; // "New chat" was pressed meanwhile
@@ -90,7 +98,7 @@ export default function Chat({ profile }: { profile: Profile }) {
       const reply = await fetch("/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text, history: historyFrom(earlier) }),
+        body: JSON.stringify({ message: text, history: historyFrom(earlier), session_id: session.current || undefined }),
       });
       if (!reply.ok || !reply.body) throw new Error(`status ${reply.status}`);
 
@@ -111,11 +119,14 @@ export default function Chat({ profile }: { profile: Profile }) {
             answer += data.text;
             update({ status: "streaming", answer });
           } else if (event === "error") throw new Error(data.message);
-          else if (event === "done") finished = true;
+          else if (event === "done") {
+            finished = true;
+            update({ status: "done", answer, links }); // now, not when the connection closes: the API may still be saving its record
+          }
         }
       }
       if (!finished && !answer) throw new Error("empty answer");
-      update({ status: "done", answer, links });
+      if (!finished) update({ status: "done", answer, links });
     } catch {
       update(answer ? { status: "done", answer, links } : { status: "failed" }); // keep what was already written
     }
@@ -123,6 +134,7 @@ export default function Chat({ profile }: { profile: Profile }) {
 
   function reset() {
     conversation.current++;
+    session.current = "";
     setTurns([]);
     setDraft("");
     input.current?.focus();
@@ -158,6 +170,9 @@ export default function Chat({ profile }: { profile: Profile }) {
         <Arrow d={UP} />
       </button>
     </form>
+  );
+  const notice = profile.questions_recorded && (
+    <p className="notice">Questions are recorded to improve answers. Please don’t share personal details.</p>
   );
 
   return (
@@ -198,6 +213,7 @@ export default function Chat({ profile }: { profile: Profile }) {
           </h1>
           <p className="sub">An assistant that answers for {possessive} work.</p>
           {composer}
+          {notice}
           <ul className="suggestions">
             {suggestions.map((s) => (
               <li key={s}>
@@ -266,6 +282,7 @@ export default function Chat({ profile }: { profile: Profile }) {
           </main>
           <footer>
             {composer}
+            {notice}
           </footer>
         </>
       )}

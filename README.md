@@ -19,6 +19,7 @@
 - 🕒 Knows which project is the latest from GitHub's dates, never from the model's guess
 - 🌍 Runs in two ways from the same code: fully local (Qwen3 8B, ChromaDB) or hosted for free (Gemma 4 26B, Vercel + Cloudflare)
 - 🧱 Hosted version: API locked with a shared key, a question limit per visitor, browser security headers, and a polite "come back tomorrow" when the free daily allowance is used up
+- 📈 Optional: records how each question was answered in Langfuse, with private details removed, and tells visitors so
 
 ## 🚀 Quick start: run it locally
 
@@ -89,11 +90,12 @@ No account, key or `.env` file is needed. If your default `python3` is older, `s
 | 🌍 **Hosting** | ![Vercel](https://img.shields.io/badge/Vercel-000000?style=flat-square&logo=vercel&logoColor=white) ![Cloudflare](https://img.shields.io/badge/Cloudflare-F38020?style=flat-square&logo=cloudflare&logoColor=white) |
 | 🛡️ **Protection** | ![Vercel Firewall rate limit](https://img.shields.io/badge/Vercel_Firewall-rate_limit-000000?style=flat-square&logo=vercel&logoColor=white) ![Content Security Policy](https://img.shields.io/badge/Content_Security_Policy_🔐-1F6FEB?style=flat-square) ![API key](https://img.shields.io/badge/Shared_API_key_🔑-2C5F8A?style=flat-square) |
 | 📄 **Data sources** | ![GitHub REST API](https://img.shields.io/badge/GitHub_REST_API-181717?style=flat-square&logo=github&logoColor=white) ![LinkedIn PDF 💼](https://img.shields.io/badge/LinkedIn_PDF_💼-0A66C2?style=flat-square) ![pypdf 📑](https://img.shields.io/badge/pypdf_📑-B22222?style=flat-square) ![markdown-it-py](https://img.shields.io/badge/markdown--it--py-000000?style=flat-square&logo=markdown&logoColor=white) |
+| 📈 **Monitoring, optional** | ![Langfuse](https://img.shields.io/badge/Langfuse-0A60B5?style=flat-square) |
 | 🚀 **Run and test** | ![Docker Compose](https://img.shields.io/badge/Docker_Compose-2496ED?style=flat-square&logo=docker&logoColor=white) ![pytest](https://img.shields.io/badge/pytest-0A9EDC?style=flat-square&logo=pytest&logoColor=white) |
 
 ## 🎯 Skills
 
-`Retrieval-augmented generation` `Local LLM integration` `Prompt design` `Vector search` `Document chunking` `REST API design` `Server-Sent Events` `PDF parsing` `Data redaction` `Prompt-injection defence` `Full-stack web` `Automated testing` `Docker` `Cloud deployment` `Serverless APIs` `Hosted LLM integration` `Rate limiting` `Web security headers`
+`Retrieval-augmented generation` `Local LLM integration` `Prompt design` `Vector search` `Document chunking` `REST API design` `Server-Sent Events` `PDF parsing` `Data redaction` `Prompt-injection defence` `Full-stack web` `Automated testing` `Docker` `Cloud deployment` `Serverless APIs` `Hosted LLM integration` `Rate limiting` `Web security headers` `LLM observability`
 
 ## ⚙️ How it works
 
@@ -118,7 +120,7 @@ every question, online  checks → exact facts + in-memory search → Gemma 4 26
 
 It is a deliberate choice: each version uses the model that fits the place it runs.
 
-- **💻 Local: Qwen3 8B, because it has to fit on a personal computer.** It is a download of about 5 GB and needs no account, no key and no payment. There is no daily limit, and questions and answers stay on your computer. Anyone who clones this project can run it.
+- **💻 Local: Qwen3 8B, because it has to fit on a personal computer.** It is a download of about 5 GB and needs no account, no key and no payment. There is no daily limit, and questions and answers stay on your computer (unless you turn on Langfuse). Anyone who clones this project can run it.
 - **🌍 Online: Gemma 4 26B, because a visitor's question must not depend on somebody's computer being on.** Vercel does not run language models, so Cloudflare Workers AI does, within its free allowance. The model no longer has to fit on a personal computer, so it can be a larger one.
 
 **Why not the same model in both?** Gemma 4 26B is too large for many personal computers, and hosting Qwen3 8B ourselves would need a server that is always on, which usually costs money. Using Cloudflare for both would make an account, a key, an internet connection and a daily limit necessary just to try the project.
@@ -216,6 +218,7 @@ The hosted version needs no computer of yours to stay on. The two apps run on Ve
 | Project | Variables |
 |---|---|
 | API | `AI_PROVIDER=cloudflare`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CHAT_API_KEY` (a long random value) |
+| API, optional | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` (see "Record questions with Langfuse") |
 | Web page | `CHAT_API_URL` (the API's address), `CHAT_API_KEY` (the same value) |
 
 6. In the web project's firewall, add a rate limit per IP address for paths that start with `/api/chat`. The live demo allows 20 questions per 10 minutes:
@@ -229,7 +232,7 @@ npx vercel firewall publish --cwd deploy/web
 
 To update the data: `python3 start.py --build-only`, then steps 4 and 5 again.
 
-- **What leaves your computer:** your profile data is stored on Vercel, and each question, the recent conversation and the matching profile text go to Cloudflare. If you chose to share your e-mail and phone, anyone on the internet can ask for them; otherwise they are not uploaded.
+- **What leaves your computer:** your profile data is stored on Vercel, and each question, the recent conversation and the matching profile text go to Cloudflare. If you chose to share your e-mail and phone, anyone on the internet can ask for them; otherwise they are not uploaded. With Langfuse on, a record of each question goes there too.
 - **Daily limit:** Cloudflare's free allowance was enough for roughly 300 full answers a day with Gemma 4 26B when this was written. After that, visitors are asked to come back tomorrow.
 - A hosted API without `CHAT_API_KEY` refuses every question.
 - **Security headers** (`web/next.config.mjs`): Content-Security-Policy, X-Frame-Options, X-Content-Type-Options, Referrer-Policy and Permissions-Policy. Visitors can still see their own chat in their browser's network tab, as on any website.
@@ -282,6 +285,22 @@ The rules are plain patterns, so they are fast and tested (`backend/tests/test_s
 </details>
 
 <details>
+<summary><b>📈 Record questions with Langfuse (optional)</b></summary>
+<br>
+
+[Langfuse](https://langfuse.com) shows how each question was answered: the topic check, the search with the passages it found, the full prompt, the answer, and the time and tokens each step took. It is off unless you add its keys, and the app works the same without it.
+
+1. Create a project at [cloud.langfuse.com](https://cloud.langfuse.com) and make an API key.
+2. Put `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` (the address of your region) in `backend/.env`, and restart. For the hosted version, set the same three on the API project and publish again.
+
+- **What is stored there:** the question, recent conversation, profile text and answer. Secrets, e-mail addresses, phone numbers and private IP addresses are removed first, by the same patterns as in `safety.py`; other personal details a visitor types are not recognised.
+- **Visitors are told:** the page shows a short notice under the question box while recording is on.
+- **Conversations are grouped** by a random ID the page makes for each chat. No name, account or IP address is recorded.
+- **It cannot break an answer:** if Langfuse is slow or down, the record is lost and the visitor still gets the reply.
+
+</details>
+
+<details>
 <summary><b>💡 How an answer is made</b></summary>
 <br>
 
@@ -308,6 +327,7 @@ Tone: positive about the developer, concise, never inventing skills, years of ex
 | Language model, online | `@cf/google/gemma-4-26b-a4b-it` on Cloudflare Workers AI |
 | Hosting | Vercel, one project for the API and one for the web page |
 | Web | Next.js, React, TypeScript |
+| Records of each question, optional | Langfuse |
 | Tests | pytest (backend), `tsc` and `next build` (web) |
 
 </details>
@@ -329,9 +349,9 @@ Tone: positive about the developer, concise, never inventing skills, years of ex
 
 ### API (`/api/v1`)
 
-- `POST /chat` with `{message, history: [{role, content}]}` returns `{answer, sources: [{name, url}]}`
+- `POST /chat` with `{message, history: [{role, content}], session_id?}` returns `{answer, sources: [{name, url}]}`
 - `POST /chat/stream` takes the same request and replies with Server-Sent Events: `sources`, `token`, `done`, `error`
-- `GET /profile` returns what the web page needs: `{name, full_name, heading_object, heading_possessive, contact_label, contact_url}` (nothing else from `profile.json`)
+- `GET /profile` returns what the web page needs: `{name, full_name, heading_object, heading_possessive, contact_label, contact_url, questions_recorded}` (nothing else from `profile.json`)
 - `GET /health` returns only `{"status": "ok"}` or `{"status": "degraded"}`; the reason goes to the server log
 
 Responses carry nothing about how the assistant works: no query type, document type, model or index details. Every failure is the same `503 {"error": {"code": "unavailable", "message": "The assistant is unavailable right now."}}`; the real cause is in the server log. `/docs`, `/redoc` and `/openapi.json` are off unless `ENABLE_DOCS=true`.
@@ -357,6 +377,7 @@ backend/                     Python, FastAPI. Works on its own, knows nothing ab
     embeddings.py            nomic-embed-text-v1.5 via sentence-transformers
     vectors.py               ChromaDB wrapper
     llm.py                   Ollama client (chat and streaming)
+    tracing.py               optional records of each question (Langfuse)
     providers.py             picks the models and the index: local or hosted (AI_PROVIDER)
     cloudflare.py            Cloudflare Workers AI client: answers and embeddings
     index_file.py            the in-memory index of the hosted version
@@ -366,7 +387,7 @@ backend/                     Python, FastAPI. Works on its own, knows nothing ab
     knowledge/               markdown.py, chunker.py, extractor.py, technologies.py,
                              documents.py (summaries), store.py (profile.json)
     prompts/assistant.txt    the system prompt
-  tests/                     pytest: API routes, public profile, question gates, safety, ingestion, setup, hosted version
+  tests/                     pytest: API routes, public profile, question gates, safety, ingestion, setup, hosted version, tracing
 media/                       the demo and the animated diagram
 web/                         Next.js 16 + React 19 (Aurora dark theme)
   Dockerfile, .env.example   CHAT_API_URL, and CHAT_API_KEY for a hosted API
@@ -396,7 +417,7 @@ The tests use fake services, so they need no Ollama, no network and no model dow
 <summary><b>📌 Limits, network use and dependency advisories</b></summary>
 <br>
 
-- Run locally, your data and every question stay on your machine (the hosted version is different, see "Put it online"). The app does reach the internet to fetch from GitHub, to download the dependencies and models, to check Hugging Face for the embedding model when it loads, and to fetch the page font from Google Fonts when the web page is built. Next.js also collects anonymous usage data unless you run `npx next telemetry disable` in `web/`.
+- Run locally, your data and every question stay on your machine, unless you turn on Langfuse (the hosted version is different, see "Put it online"). The app does reach the internet to fetch from GitHub, to download the dependencies and models, to check Hugging Face for the embedding model when it loads, and to fetch the page font from Google Fonts when the web page is built. Next.js also collects anonymous usage data unless you run `npx next telemetry disable` in `web/`.
 - The embedding model runs code from Hugging Face, so its version is fixed in `backend/app/embeddings.py`. Another `EMBEDDING_MODEL` is not allowed to run its own code.
 - The rule-based gates are English only, and the model's label can occasionally vary, so an unusual off-topic question may get through.
 - Full answers take roughly 4 to 30 seconds on a laptop with the 8B model, and usually 3 to 7 seconds online, sometimes over 20; streaming makes the wait readable.

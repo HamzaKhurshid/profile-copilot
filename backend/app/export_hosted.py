@@ -20,7 +20,7 @@ from app.safety import hide_excluded, redact
 PROJECT = ROOT.parent
 DEPLOY = PROJECT / "deploy"
 # What the hosted API imports. Taken from requirements.txt, so the versions are always the tested ones.
-HOSTED_PACKAGES = ("fastapi", "pydantic", "pydantic-settings", "httpx", "markdown-it-py", "numpy")
+HOSTED_PACKAGES = ("fastapi", "pydantic", "pydantic-settings", "httpx", "markdown-it-py", "numpy", "langfuse")
 WEB_SKIP = shutil.ignore_patterns("node_modules", ".next", ".env*", ".impeccable", ".vercel", "Dockerfile", ".dockerignore", "*.tsbuildinfo", ".DS_Store")
 ENTRY = '"""Where the host finds the API."""\n\nfrom app.main import app  # noqa: F401\n'
 

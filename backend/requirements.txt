@@ -11,3 +11,4 @@ transformers>=4.57,<5  # the nomic model code does not work with transformers 5 
 einops~=0.8
 numpy~=2.5
 pypdf~=6.0
+langfuse~=5.4  # optional records of each question; does nothing without keys

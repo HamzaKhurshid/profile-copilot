@@ -61,6 +61,11 @@ class Settings(BaseSettings):
     chat_api_key: str = ""  # when set, only callers that send it (the web page) may use the API; always needed when hosted
     enable_docs: bool = False  # /docs and /openapi.json describe the whole API: off unless asked for (ENABLE_DOCS=true)
 
+    # Optional: record how each question was answered in Langfuse (see app/tracing.py). Off unless both keys are set.
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_base_url: str = "https://cloud.langfuse.com"
+
     app_host: str = "127.0.0.1"
     app_port: int = 8000
     cors_origins: str = "http://127.0.0.1:3000,http://localhost:3000"
@@ -73,6 +78,10 @@ class Settings(BaseSettings):
     def similarity_cutoff(self) -> float:
         """Each search model scores on its own scale, so each has its own cutoff."""
         return self.cloudflare_min_similarity if self.ai_provider == "cloudflare" else self.min_similarity
+
+    @property
+    def records_questions(self) -> bool:
+        return bool(self.langfuse_public_key and self.langfuse_secret_key)
 
     @property
     def cors_list(self) -> list[str]:

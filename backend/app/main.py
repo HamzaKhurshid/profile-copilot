@@ -22,6 +22,7 @@ from app.llm import LLMUnavailable
 from app.providers import build
 from app.public import public_profile
 from app.retrieval import Retriever
+from app.tracing import build_tracer
 
 log = logging.getLogger("app")
 
@@ -34,6 +35,7 @@ class Turn(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     history: list[Turn] = Field(default=[], max_length=40)  # the browser keeps the conversation and sends it back
+    session_id: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9-]+$")  # random, one per conversation; only used to group records
 
 
 UNAVAILABLE = "The assistant is unavailable right now."  # the only thing a visitor is ever told about a failure
@@ -52,14 +54,17 @@ def public_sources(sources: list[dict]) -> list[dict]:
 async def lifespan(app: FastAPI):
     settings = get_settings()
     embedder, llm, store = build(settings)
+    tracer = build_tracer(settings, is_hosted())
     app.state.embedder, app.state.llm, app.state.store = embedder, llm, store
-    app.state.chat = ChatService(settings, Retriever(settings, embedder, store, llm), llm)
+    app.state.chat = ChatService(settings, Retriever(settings, embedder, store, llm), llm, tracer)
     if settings.ai_provider == "cloudflare":  # nothing to load into memory
         yield
+        tracer.close()
         return
     threading.Thread(target=lambda: embedder.dimension, daemon=True).start()  # load the embedding model while the server starts
     threading.Thread(target=llm.warm_up, daemon=True).start()  # and the language model, so the first visitor does not wait
     yield
+    tracer.close()
 
 
 _docs = get_settings().enable_docs
@@ -115,7 +120,7 @@ def chat(body: ChatRequest, request: Request):
     if limited := too_many(request):
         return limited
     try:
-        result = request.app.state.chat.answer(body.message, [t.model_dump() for t in body.history])
+        result = request.app.state.chat.answer(body.message, [t.model_dump() for t in body.history], body.session_id)
     except (NotReady, LLMUnavailable) as e:
         log.warning("Chat unavailable: %s", e)  # the reason is for the operator's log, not for the visitor
         return error(503, "unavailable", UNAVAILABLE)
@@ -133,7 +138,7 @@ def chat_stream(body: ChatRequest, request: Request):
 
     def events():
         try:
-            for name, data in service.stream(body.message, history):
+            for name, data in service.stream(body.message, history, body.session_id):
                 if name == "sources":
                     data = {"sources": public_sources(data["sources"])}
                 yield f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
@@ -149,7 +154,7 @@ def profile(request: Request):
     """Who the assistant is about, for the web page's headings and contact link. Only public fields."""
     if denied := refused(request):
         return denied
-    return public_profile(read_profile())
+    return {**public_profile(read_profile()), "questions_recorded": get_settings().records_questions}
 
 
 @app.get("/api/v1/health")

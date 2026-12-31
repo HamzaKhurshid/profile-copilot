@@ -12,6 +12,7 @@ def test_profile_returns_only_the_public_view(client):
         "heading_possessive": "his",
         "contact_label": "GitHub",
         "contact_url": "https://github.com/steve",
+        "questions_recorded": False,
     }
 
 
