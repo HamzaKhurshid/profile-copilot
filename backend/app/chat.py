@@ -8,7 +8,7 @@ from pathlib import Path
 from app.config import PRONOUNS, Settings, private_contact_allowed
 from app.contact import allowed_values, contact_reply
 from app.knowledge.store import INDEX_SCHEMA, read_profile
-from app.llm import LLMUnavailable, OllamaLLM
+from app.llm import AllowanceUsed, LLMUnavailable, OllamaLLM
 from app.retrieval import Retrieved, Retriever
 from app.safety import PromptLeakGuard, StreamGuard, hide_excluded, redact
 
@@ -78,6 +78,15 @@ class ChatService:
         name = profile["owner"].get("short_name") or profile["owner"]["github_username"]
         return (f"That's a great question, and {name} would be glad to talk about it directly. "
                 f"You can reach {name} here: {self._contact(profile)}.")  # fmt: skip
+
+    def _resting(self) -> str:
+        """The hosted model's daily allowance is used up."""
+        profile = read_profile() or {}
+        if not profile:
+            return "I've answered all the questions I can for today. Please come back tomorrow."
+        name = profile["owner"].get("short_name") or profile["owner"]["github_username"]
+        return (f"I've answered all the questions I can for today, so please come back tomorrow. "
+                f"Until then, you can reach {name} here: {self._contact(profile)}.")  # fmt: skip
 
     def _off_topic(self, profile: dict) -> str:
         name = profile["owner"].get("short_name") or profile["owner"]["github_username"]
@@ -149,12 +158,20 @@ class ChatService:
         return out
 
     def answer(self, question: str, history: list[dict]) -> dict:
+        try:
+            return self._answer(question, history)
+        except AllowanceUsed:
+            return {"answer": self._resting(), "sources": [], "query_type": "resting"}
+
+    def _answer(self, question: str, history: list[dict]) -> dict:
         profile, retrieved, chunks, messages = self.prepare(question, history)
         allow = allowed_values(profile, private_contact_allowed(self.settings))
         if messages is None:
             return {"answer": redact(self._reply_without_model(retrieved, profile), allow), "sources": [], "query_type": retrieved.query_type}
         try:
             text = self.llm.chat(messages)
+        except AllowanceUsed:
+            raise
         except LLMUnavailable:
             if not retrieved.facts:
                 raise
@@ -164,6 +181,14 @@ class ChatService:
         return {"answer": redact(text, allow), "sources": self.sources(chunks), "query_type": retrieved.query_type}
 
     def stream(self, question: str, history: list[dict]) -> Iterator[tuple[str, dict]]:
+        try:
+            yield from self._stream(question, history)
+        except AllowanceUsed:  # always before the first word: a started answer is allowed to finish
+            yield "sources", {"sources": [], "query_type": "resting"}
+            yield "token", {"text": self._resting()}
+            yield "done", {}
+
+    def _stream(self, question: str, history: list[dict]) -> Iterator[tuple[str, dict]]:
         profile, retrieved, chunks, messages = self.prepare(question, history)
         yield "sources", {"sources": self.sources(chunks), "query_type": retrieved.query_type}
         allow = allowed_values(profile, private_contact_allowed(self.settings))

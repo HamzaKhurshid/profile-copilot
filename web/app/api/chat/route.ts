@@ -1,6 +1,8 @@
 // The browser talks only to this route, which passes the question to the Python API.
 // That keeps the API private to the server and avoids cross-origin (CORS) setup.
-const API_URL = process.env.CHAT_API_URL ?? "http://127.0.0.1:8000";
+import { API_URL, apiHeaders } from "@/lib/api";
+
+export const maxDuration = 60; // seconds a hosted answer may take
 const MAX_BODY_CHARS = 40_000;
 
 function problem(status: number, detail: string) {
@@ -14,7 +16,7 @@ export async function POST(request: Request) {
   try {
     const reply = await fetch(`${API_URL}/api/v1/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: apiHeaders({ "Content-Type": "application/json" }),
       body,
       signal: AbortSignal.timeout(120_000),
     });

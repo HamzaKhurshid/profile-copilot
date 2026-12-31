@@ -92,7 +92,7 @@ def redact(text: str, allow: Iterable[str] = ()) -> str:
 _NAMED = r"(?:assistant|chat\s?bot|bot|app|application|website|site|page|tool|system|program|software|ai)"
 _YOU = rf"(?:you|your|yourself|(?:this|the|that)\s+{_NAMED})"
 _TECH = (
-    r"(?:rag|retrieval[- ]augmented|vector\s+(?:db|database|store|search)|embeddings?|chroma(?:db)?|ollama|qwen\w*|nomic|"
+    r"(?:rag|retrieval[- ]augmented|vector\s+(?:db|database|store|search)|embeddings?|chroma(?:db)?|ollama|qwen\w*|gemma\w*|nomic|cloudflare|workers\s+ai|vercel|"
     r"sentence[- ]?transformers?|fastapi|uvicorn|llm|language\s+model|prompt\s+engineering|chunk(?:s|ing)?|knowledge\s+base|next\.?js)"
 )
 
@@ -118,7 +118,7 @@ SOFT_RULES = re.compile(
     rf"|\b{_YOU}\b.{{0,30}}\b(?:use|using|run\s+on|runs\s+on|running\s+on|based\s+on|built\s+(?:with|on|using)|powered\s+by|made\s+(?:with|of)|written\s+in|coded\s+in)\b"
     rf"|\b(?:source(?:\s+code)?|code(?:\s?base)?|repo(?:sitory)?|implementation|internals)\b.{{0,20}}\b(?:of|for|behind)\b.{{0,10}}\b{_YOU}\b"
     rf"|\b(?:how|who|when)\b.{{0,10}}\b(?:was|were|is|are)\s+this\s+(?:built|made|created|developed|coded|designed)\b[?.!\s]*$"
-    rf"|\bare\s+you\s+(?:an?\s+)?(?:ai|bot|robot|llm|chatgpt|gpt\w*|claude|gemini|qwen\w*|llama\w*|mistral|human|real|rag|a\s+person)\b"
+    rf"|\bare\s+you\s+(?:an?\s+)?(?:ai|bot|robot|llm|chatgpt|gpt\w*|claude|gemini|gemma\w*|qwen\w*|llama\w*|mistral|human|real|rag|a\s+person)\b"
     rf"|\byour\s+(?:prompt|instructions?|rules|guidelines|configuration|settings|source(?:\s+code)?|code|training(?:\s+data)?|architecture|stack|knowledge\s+base|data\s+sources?|developer|creator|maker|builder|owner|model|version|database|embeddings?|context|limitations|constraints|restrictions|programming)\b"
     rf"|\b{_TECH}\b.{{0,40}}\b{_YOU}\b|\b{_YOU}\b.{{0,40}}\b{_TECH}\b"
     rf"|\bhow\b.{{0,12}}\b(?:do|does|did)\b.{{0,12}}\b{_YOU}\b.{{0,20}}\b(?:work|function|know|get|find|search|answer|learn|decide|choose|retrieve|store)\b"

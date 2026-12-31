@@ -1,6 +1,8 @@
 # 🤖 Profile Copilot
 
-**A RAG-based AI assistant that answers questions about your work**, using your public GitHub data and, optionally, your LinkedIn profile. Visitors ask "What has she built?" or "Does he use Python?" and get short answers with links. The language model runs on your own computer: no AI service, API key or per-question fee.
+**A RAG-based AI assistant that answers questions about your work**, using your public GitHub data and, optionally, your LinkedIn profile. Visitors ask "What has she built?" or "Does he use Python?" and get short answers with links. Run it **on your own computer** with no AI service, API key or per-question fee, or put it **online for free** so it works while your computer is off.
+
+[![Try it live](https://img.shields.io/badge/Try_it_live-hamza--copilot.vercel.app-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://hamza-copilot.vercel.app)
 
 ## 🎬 Demo
 
@@ -14,10 +16,27 @@
 - 🔒 Keeps your e-mail and phone private unless you choose to share them
 - 🛡️ Refuses off-topic questions, and filters secrets and other people's contact details
 - ⚡ Streams answers to a web page you can run for yourself or host
+- 🕒 Knows which project is the latest from GitHub's dates, never from the model's guess
+- 🌍 Runs in two ways from the same code: fully local (Qwen3 8B, ChromaDB) or hosted for free (Gemma 4 26B, Vercel + Cloudflare)
+- 🧱 Hosted version: API locked with a shared key, a question limit per visitor, browser security headers, and a polite "come back tomorrow" when the free daily allowance is used up
 
-## 🚀 Quick start
+## 🚀 Quick start: run it locally
 
-**You need:** macOS or Linux, Python 3.11+, Node.js 20+, and [Ollama](https://ollama.com) installed and running. Windows is not supported.
+**You need** macOS or Linux (Windows is not supported), about 10 GB of free disk space, and:
+
+| | Version | macOS ([Homebrew](https://brew.sh)) | Linux |
+|---|---|---|---|
+| ![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white) | 3.12 or newer | `brew install python@3.12` | your package manager, with the `venv` package |
+| ![Node.js](https://img.shields.io/badge/Node.js-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white) | 20.9 or newer | `brew install node` | [nodejs.org](https://nodejs.org/en/download) |
+| ![Ollama](https://img.shields.io/badge/Ollama-000000?style=flat-square&logo=ollama&logoColor=white) | any recent | [ollama.com/download](https://ollama.com/download) | [ollama.com/download](https://ollama.com/download) |
+
+**1. Start Ollama** (open the app, or run `ollama serve`) and download the model, about 5 GB:
+
+```bash
+ollama pull qwen3:8b
+```
+
+**2. Get the code and start it:**
 
 ```bash
 git clone https://github.com/HamzaKhurshid/profile-copilot.git
@@ -25,9 +44,11 @@ cd profile-copilot
 python3 start.py
 ```
 
-Answer the setup questions, then open **http://127.0.0.1:3000**. Ctrl+C stops it.
+**3. Answer the setup questions.** Only your GitHub username is required; press Enter to accept the rest. The first run then installs everything and downloads the search model (a few hundred MB), which takes several minutes.
 
-The first run downloads dependencies, the embedding model (a few hundred MB) and, if you agree, `qwen3:8b` (about 5 GB).
+**4. Open http://127.0.0.1:3000** and ask something. Ctrl+C in the terminal stops everything. Next time, `python3 start.py` starts in seconds.
+
+No account, key or `.env` file is needed. If your default `python3` is older, `start.py` looks for Python 3.12 or 3.13 by itself.
 
 | Command | What it does |
 |---|---|
@@ -37,29 +58,61 @@ The first run downloads dependencies, the embedding model (a few hundred MB) and
 | `python3 start.py --linkedin-pdf /path/Profile.pdf` | add your LinkedIn career details (LinkedIn: **More > Save to PDF**) |
 | `python3 start.py --reset` | delete the data and start over |
 
-> ⚠️ **Before putting it on the internet:** there is no login, and the limit of 30 questions a minute is shared by all visitors. Put a proxy with HTTPS and per-visitor limits in front. The privacy filters are pattern-based, a safety net and not a guarantee.
+<details>
+<summary><b>🩹 Something went wrong?</b></summary>
+<br>
+
+| What you see | What to do |
+|---|---|
+| `Ollama is not running` | open the Ollama app or run `ollama serve`, then start again |
+| `This project needs Python 3.12` | install it (see the table above) and start again |
+| `The web page needs ... Node.js` | install Node.js 20.9 or newer and start again |
+| `address already in use` | the app is already running, or another program uses port 3000 or 8000: stop it first. The API's port can be changed with `APP_PORT` in `backend/.env` |
+| `GitHub rate limit reached` | without a token GitHub allows 60 requests an hour, enough for about 25 repositories. Wait for the time shown, or add `GITHUB_TOKEN=...` to `backend/.env`, then run **`python3 start.py --build-only`** to fetch the rest. A plain `start.py` does not continue an interrupted setup |
+| Your newest project is missing | the data is a snapshot: refresh it with `python3 start.py --build-only` |
+| The first answer is slow | the model is loading into memory; later answers are faster |
+
+</details>
+
+> ⚠️ **Before putting it on the internet:** follow "Put it online for free" under [Details](#-details), or put your own proxy with HTTPS and per-visitor limits in front. There is no login, and the built-in limit of 30 questions a minute is shared by all visitors. The privacy filters are pattern-based, a safety net and not a guarantee.
 
 ## 🧰 Tech stack
 
 | | |
 |---|---|
 | 🖥️ **Frontend** | ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white) ![Next.js 16](https://img.shields.io/badge/Next.js_16-000000?style=flat-square&logo=nextdotjs&logoColor=white) ![React 19](https://img.shields.io/badge/React_19-20232A?style=flat-square&logo=react&logoColor=white) ![CSS](https://img.shields.io/badge/CSS-663399?style=flat-square&logo=css&logoColor=white) ![Node.js 20+](https://img.shields.io/badge/Node.js_20%2B-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white) |
-| ⚙️ **Backend** | ![Python 3.11+](https://img.shields.io/badge/Python_3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white) ![Uvicorn 🦄](https://img.shields.io/badge/Uvicorn_🦄-2C5F8A?style=flat-square) ![Pydantic](https://img.shields.io/badge/Pydantic-E92063?style=flat-square&logo=pydantic&logoColor=white) ![HTTPX 🌐](https://img.shields.io/badge/HTTPX_🌐-0B7285?style=flat-square) |
-| 🧠 **LLM** | ![Ollama](https://img.shields.io/badge/Ollama-000000?style=flat-square&logo=ollama&logoColor=white) ![Qwen3 8B](https://img.shields.io/badge/Qwen3_8B-615CED?style=flat-square&logo=qwen&logoColor=white) |
-| 🔎 **Retrieval (RAG)** | ![ChromaDB 🗄️](https://img.shields.io/badge/ChromaDB_🗄️-FF6B35?style=flat-square) ![nomic-embed-text v1.5 🧬](https://img.shields.io/badge/nomic--embed--text_v1.5_🧬-4B32C3?style=flat-square) ![Sentence Transformers](https://img.shields.io/badge/Sentence_Transformers-FFB000?style=flat-square&logo=huggingface&logoColor=white) ![Transformers](https://img.shields.io/badge/Transformers-FF9D00?style=flat-square&logo=huggingface&logoColor=white) ![NumPy](https://img.shields.io/badge/NumPy-013243?style=flat-square&logo=numpy&logoColor=white) |
+| ⚙️ **Backend** | ![Python 3.12+](https://img.shields.io/badge/Python_3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white) ![Uvicorn 🦄](https://img.shields.io/badge/Uvicorn_🦄-2C5F8A?style=flat-square) ![Pydantic](https://img.shields.io/badge/Pydantic-E92063?style=flat-square&logo=pydantic&logoColor=white) ![HTTPX 🌐](https://img.shields.io/badge/HTTPX_🌐-0B7285?style=flat-square) |
+| 🧠 **LLM, local** | ![Ollama](https://img.shields.io/badge/Ollama-000000?style=flat-square&logo=ollama&logoColor=white) ![Qwen3 8B](https://img.shields.io/badge/Qwen3_8B-615CED?style=flat-square&logo=qwen&logoColor=white) |
+| ☁️ **LLM, online** | ![Cloudflare Workers AI](https://img.shields.io/badge/Cloudflare_Workers_AI-F38020?style=flat-square&logo=cloudflare&logoColor=white) ![Gemma 4 26B](https://img.shields.io/badge/Gemma_4_26B-4285F4?style=flat-square&logo=googlegemini&logoColor=white) |
+| 🔎 **Search (RAG), local** | ![ChromaDB 🗄️](https://img.shields.io/badge/ChromaDB_🗄️-FF6B35?style=flat-square) ![nomic-embed-text v1.5 🧬](https://img.shields.io/badge/nomic--embed--text_v1.5_🧬-4B32C3?style=flat-square) ![Sentence Transformers](https://img.shields.io/badge/Sentence_Transformers-FFB000?style=flat-square&logo=huggingface&logoColor=white) ![Transformers](https://img.shields.io/badge/Transformers-FF9D00?style=flat-square&logo=huggingface&logoColor=white) ![NumPy](https://img.shields.io/badge/NumPy-013243?style=flat-square&logo=numpy&logoColor=white) |
+| 🔭 **Search (RAG), online** | ![Qwen3 Embedding 0.6B](https://img.shields.io/badge/Qwen3_Embedding_0.6B-615CED?style=flat-square&logo=qwen&logoColor=white) ![NumPy in-memory index](https://img.shields.io/badge/NumPy_in--memory_index-013243?style=flat-square&logo=numpy&logoColor=white) |
+| 🌍 **Hosting** | ![Vercel](https://img.shields.io/badge/Vercel-000000?style=flat-square&logo=vercel&logoColor=white) ![Cloudflare](https://img.shields.io/badge/Cloudflare-F38020?style=flat-square&logo=cloudflare&logoColor=white) |
+| 🛡️ **Protection** | ![Vercel Firewall rate limit](https://img.shields.io/badge/Vercel_Firewall-rate_limit-000000?style=flat-square&logo=vercel&logoColor=white) ![Content Security Policy](https://img.shields.io/badge/Content_Security_Policy_🔐-1F6FEB?style=flat-square) ![API key](https://img.shields.io/badge/Shared_API_key_🔑-2C5F8A?style=flat-square) |
 | 📄 **Data sources** | ![GitHub REST API](https://img.shields.io/badge/GitHub_REST_API-181717?style=flat-square&logo=github&logoColor=white) ![LinkedIn PDF 💼](https://img.shields.io/badge/LinkedIn_PDF_💼-0A66C2?style=flat-square) ![pypdf 📑](https://img.shields.io/badge/pypdf_📑-B22222?style=flat-square) ![markdown-it-py](https://img.shields.io/badge/markdown--it--py-000000?style=flat-square&logo=markdown&logoColor=white) |
 | 🚀 **Run and test** | ![Docker Compose](https://img.shields.io/badge/Docker_Compose-2496ED?style=flat-square&logo=docker&logoColor=white) ![pytest](https://img.shields.io/badge/pytest-0A9EDC?style=flat-square&logo=pytest&logoColor=white) |
 
 ## 🎯 Skills
 
-`Retrieval-augmented generation` `Local LLM integration` `Prompt design` `Vector search` `Document chunking` `REST API design` `Server-Sent Events` `PDF parsing` `Data redaction` `Prompt-injection defence` `Full-stack web` `Automated testing` `Docker`
+`Retrieval-augmented generation` `Local LLM integration` `Prompt design` `Vector search` `Document chunking` `REST API design` `Server-Sent Events` `PDF parsing` `Data redaction` `Prompt-injection defence` `Full-stack web` `Automated testing` `Docker` `Cloud deployment` `Serverless APIs` `Hosted LLM integration` `Rate limiting` `Web security headers`
 
 ## ⚙️ How it works
 
+![Animated diagram: a question goes from the web page to the API, then to search and the language model, and the answer streams back. Locally this uses nomic, ChromaDB and Qwen3 8B; online it uses Qwen3 Embedding and Gemma 4 26B on Cloudflare.](media/how-it-works.svg)
+
 ```
-once, at setup    GitHub + LinkedIn PDF → chunk → embed → ChromaDB + profile.json
-every question    checks → exact facts + vector search → Qwen3 8B → streamed answer
+once, at setup          GitHub + LinkedIn PDF → chunk → embed → ChromaDB + profile.json
+every question, local   checks → exact facts + ChromaDB search → Qwen3 8B → streamed answer
+every question, online  checks → exact facts + in-memory search → Gemma 4 26B → streamed answer
 ```
+
+| | 💻 Local (default) | 🌍 Online |
+|---|---|---|
+| Switch | `AI_PROVIDER=ollama` | `AI_PROVIDER=cloudflare` |
+| Answers | Qwen3 8B through Ollama | Gemma 4 26B on Cloudflare Workers AI |
+| Search model | nomic-embed-text v1.5 | Qwen3 Embedding 0.6B on Cloudflare Workers AI |
+| Search index | ChromaDB | one JSON file, loaded into memory |
+| Runs on | your computer | Vercel, as two projects |
+| Your computer must stay on | yes | no |
 
 ---
 
@@ -110,8 +163,8 @@ If the API is not on port 8000, set `CHAT_API_URL` in `web/.env.local` (see `web
 
 | File | Read by | Holds |
 |---|---|---|
-| `backend/.env` | the API and `backend/start.py` | the optional GitHub token, model, ports, CORS origins, hidden repositories, docs switch (see `backend/.env.example`) |
-| `web/.env.local` | the web page | `CHAT_API_URL` only (see `web/.env.example`) |
+| `backend/.env` | the API and `backend/start.py` | the optional GitHub token, model, ports, CORS origins, hidden repositories, docs switch, and the Cloudflare settings of the hosted version (see `backend/.env.example`) |
+| `web/.env.local` | the web page | `CHAT_API_URL`, and `CHAT_API_KEY` for a hosted API (see `web/.env.example`) |
 | `backend/data/settings.json` | the API | the first-run answers |
 
 </details>
@@ -132,6 +185,42 @@ docker compose up
 On Linux, Ollama listens only on `127.0.0.1` by default, which a container cannot reach. Run `sudo systemctl edit ollama.service`, add `Environment="OLLAMA_HOST=0.0.0.0:11434"` under `[Service]`, then `sudo systemctl daemon-reload && sudo systemctl restart ollama`. This lets anyone who can reach the computer use your Ollama, so block port 11434 from outside with a firewall. This setup has not been tested.
 
 Settings in `backend/.env` apply to the containers too (this needs Docker Compose 2.24 or newer). Open http://127.0.0.1:3000. The data (profile, index, downloaded embedding model) lives in the `profile-data` volume. The backend reaches Ollama at `host.docker.internal:11434`; change `OLLAMA_BASE_URL` to point elsewhere.
+
+</details>
+
+<details>
+<summary><b>🌍 Put it online for free (Vercel + Cloudflare)</b></summary>
+<br>
+
+The hosted version needs no computer of yours to stay on. The two apps run on Vercel; answers and search come from Cloudflare Workers AI instead of Ollama, the local embedding model and ChromaDB. Nothing changes when you run it locally: `AI_PROVIDER` is `ollama` unless you set it.
+
+1. Set up the app locally first (`python3 start.py`), so that there is data to publish.
+2. Create a Cloudflare account and a Workers AI token. Put `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in `backend/.env`.
+3. Optional: try the hosted models on your computer with `AI_PROVIDER=cloudflare python3 start.py`.
+4. `cd backend && .venv/bin/python -m app.export_hosted` builds `deploy/api` and `deploy/web`. Git ignores both, because `deploy/api` contains your profile data.
+5. Create one Vercel project from each folder with `npx vercel --prod`, and set these environment variables:
+
+| Project | Variables |
+|---|---|
+| API | `AI_PROVIDER=cloudflare`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `CHAT_API_KEY` (a long random value) |
+| Web page | `CHAT_API_URL` (the API's address), `CHAT_API_KEY` (the same value) |
+
+6. In the web project's firewall, add a rate limit per IP address for paths that start with `/api/chat`. The live demo allows 20 questions per 10 minutes:
+
+```bash
+npx vercel firewall rules add "Chat visitor limit" --cwd deploy/web --action rate_limit \
+  --condition '{"type":"path","op":"pre","value":"/api/chat"}' \
+  --rate-limit-requests 20 --rate-limit-window 600 --rate-limit-keys ip
+npx vercel firewall publish --cwd deploy/web
+```
+
+To update the data: `python3 start.py --build-only`, then steps 4 and 5 again.
+
+- **What leaves your computer:** your profile data is stored on Vercel, and each question, the recent conversation and the matching profile text go to Cloudflare. If you chose to share your e-mail and phone, anyone on the internet can ask for them; otherwise they are not uploaded.
+- **Daily limit:** Cloudflare's free allowance was enough for roughly 300 full answers a day with Gemma 4 26B when this was written. After that, visitors are asked to come back tomorrow.
+- A hosted API without `CHAT_API_KEY` refuses every question.
+- **Security headers** (`web/next.config.mjs`): Content-Security-Policy, X-Frame-Options, X-Content-Type-Options, Referrer-Policy and Permissions-Policy. Visitors can still see their own chat in their browser's network tab, as on any website.
+- Pushing to GitHub does not update the site: repeat steps 4 and 5.
 
 </details>
 
@@ -182,10 +271,10 @@ The rules are plain patterns, so they are fast and tested (`backend/tests/test_s
 <summary><b>💡 How an answer is made</b></summary>
 <br>
 
-1. **Gates.** Cheap checks run first: regex rules for requests like "write a function", general-knowledge questions, negative or opinion questions, and personal ones (salary, age), then one tiny Qwen call that labels the question, including `off_topic`. A question the rules already recognise as being about the developer (for example "who is he?") is never refused by that label. Plain sums like "2 + 2" are refused by a rule, without calling the model. Questions about where the developer is from or lives are answered from the `location` on their GitHub profile with fixed text, and point to the contact links when the profile has none. Contact questions ("what is his email?") and skill questions that LinkedIn can answer are also fixed text built in code, naming each source. Most refusals and redirects end here, in under a second.
+1. **Gates.** Cheap checks run first: regex rules for requests like "write a function", general-knowledge questions, negative or opinion questions, and personal ones (salary, age), then one tiny model call that labels the question, including `off_topic`. A question the rules already recognise as being about the developer (for example "who is he?") is never refused by that label. Plain sums like "2 + 2" are refused by a rule, without calling the model. Questions about where the developer is from or lives are answered from the `location` on their GitHub profile with fixed text, and point to the contact links when the profile has none. Contact questions ("what is his email?") and skill questions that LinkedIn can answer are also fixed text built in code, naming each source. Most refusals and redirects end here, in under a second.
 2. **Facts.** Exact numbers, languages and skills come from `data/profile.json`, never from the model.
-3. **Search.** The question is embedded with nomic and ChromaDB returns the nearest chunks (cosine similarity, HNSW index). Chunks containing a named technology or repository are added by exact match. Best chunks are selected within a 3,500-token budget.
-4. **Answer.** Qwen3 8B (via Ollama) writes a short answer from the facts and chunks only, streamed to the page. With no evidence, the reply is a fixed one that points to the developer's contact links.
+3. **Search.** The question is embedded with nomic and ChromaDB returns the nearest chunks (cosine similarity, HNSW index). Online, Qwen3 Embedding and an in-memory index do the same. Chunks containing a named technology or repository are added by exact match. Best chunks are selected within a 3,500-token budget.
+4. **Answer.** Qwen3 8B (via Ollama), or Gemma 4 26B online, writes a short answer from the facts and chunks only, streamed to the page. With no evidence, the reply is a fixed one that points to the developer's contact links.
 
 Tone: positive about the developer, concise, never inventing skills, years of experience or popularity, and never listing weaknesses. Technology claims carry an evidence level: `mentioned`, `declared` or `described_as_used`.
 
@@ -197,9 +286,13 @@ Tone: positive about the developer, concise, never inventing skills, years of ex
 | GitHub | httpx (REST API) |
 | Markdown parsing | markdown-it-py |
 | Chunking | own code: heading-aware, about 500 tokens (min 300, max 800), 40-token overlap, header on every chunk |
-| Embeddings | sentence-transformers with `nomic-embed-text-v1.5` (needs `transformers<5`) |
-| Vector database | ChromaDB, persistent, cosine |
-| Language model | Qwen3 8B through Ollama, temperature 0.2 |
+| Embeddings, local | sentence-transformers with `nomic-embed-text-v1.5` (needs `transformers<5`) |
+| Embeddings, online | `@cf/qwen/qwen3-embedding-0.6b` on Cloudflare Workers AI (1,024 numbers per chunk) |
+| Vector database, local | ChromaDB, persistent, cosine |
+| Vector index, online | one JSON file searched in memory with NumPy, cosine |
+| Language model, local | Qwen3 8B through Ollama, temperature 0.2 |
+| Language model, online | `@cf/google/gemma-4-26b-a4b-it` on Cloudflare Workers AI |
+| Hosting | Vercel, one project for the API and one for the web page |
 | Web | Next.js, React, TypeScript |
 | Tests | pytest (backend), `tsc` and `next build` (web) |
 
@@ -216,6 +309,7 @@ Tone: positive about the developer, concise, never inventing skills, years of ex
 | `settings.json` | the setup answers (username, name, pronouns, LinkedIn link, optional LinkedIn PDF path) |
 | `profile.json` | everything fetched, plus skills with evidence levels and the `linkedin` block; only the backend reads it (the web page gets a small public view from the API) |
 | `chroma/` | README, summary and LinkedIn chunks (each tagged `github` or `linkedin`) with 768-number nomic vectors (ChromaDB) |
+| `hosted-index.json` | the same chunks with Qwen3 Embedding vectors, for the hosted version only |
 
 `backend/.env` holds the optional token and settings such as the model, ports and CORS origin; see `backend/.env.example`. The model is warmed up when the API starts and Ollama keeps it loaded for 30 minutes after each question (`OLLAMA_KEEP_ALIVE`); Ollama's own default of 5 minutes makes the first visitor after a pause wait several seconds while it loads.
 
@@ -249,16 +343,23 @@ backend/                     Python, FastAPI. Works on its own, knows nothing ab
     embeddings.py            nomic-embed-text-v1.5 via sentence-transformers
     vectors.py               ChromaDB wrapper
     llm.py                   Ollama client (chat and streaming)
+    providers.py             picks the models and the index: local or hosted (AI_PROVIDER)
+    cloudflare.py            Cloudflare Workers AI client: answers and embeddings
+    index_file.py            the in-memory index of the hosted version
+    export_hosted.py         builds deploy/api and deploy/web for hosting
     config.py                settings and paths
     github/                  client.py (GitHub REST, retries), fetch.py (profile, repos, READMEs)
     knowledge/               markdown.py, chunker.py, extractor.py, technologies.py,
                              documents.py (summaries), store.py (profile.json)
     prompts/assistant.txt    the system prompt
-  tests/                     pytest: API routes, public profile, question gates, safety, ingestion, setup
+  tests/                     pytest: API routes, public profile, question gates, safety, ingestion, setup, hosted version
+media/                       the demo and the animated diagram
 web/                         Next.js 16 + React 19 (Aurora dark theme)
-  Dockerfile, .env.example   CHAT_API_URL (the only setting)
+  Dockerfile, .env.example   CHAT_API_URL, and CHAT_API_KEY for a hosted API
   app/                       page, layout, styles, /api/chat and /api/chat/stream proxies
   components/                chat.tsx (streaming chat), answer-text.tsx (safe rendering)
+  next.config.mjs            browser security headers
+  lib/api.ts                 the API's address and key, server side only
   lib/profile.ts             asks the API for the profile (GET /api/v1/profile)
 ```
 
@@ -281,10 +382,10 @@ The tests use fake services, so they need no Ollama, no network and no model dow
 <summary><b>📌 Limits, network use and dependency advisories</b></summary>
 <br>
 
-- Your data and every question stay on your machine. The app does reach the internet to fetch from GitHub, to download the dependencies and models, to check Hugging Face for the embedding model when it loads, and to fetch the page font from Google Fonts when the web page is built. Next.js also collects anonymous usage data unless you run `npx next telemetry disable` in `web/`.
+- Run locally, your data and every question stay on your machine (the hosted version is different, see "Put it online"). The app does reach the internet to fetch from GitHub, to download the dependencies and models, to check Hugging Face for the embedding model when it loads, and to fetch the page font from Google Fonts when the web page is built. Next.js also collects anonymous usage data unless you run `npx next telemetry disable` in `web/`.
 - The embedding model runs code from Hugging Face, so its version is fixed in `backend/app/embeddings.py`. Another `EMBEDDING_MODEL` is not allowed to run its own code.
-- The rule-based gates are English only, and the Qwen label can occasionally vary, so an unusual off-topic question may get through.
-- Full answers take roughly 4 to 30 seconds on a laptop with the 8B model; streaming makes the wait readable.
+- The rule-based gates are English only, and the model's label can occasionally vary, so an unusual off-topic question may get through.
+- Full answers take roughly 4 to 30 seconds on a laptop with the 8B model, and usually 3 to 7 seconds online, sometimes over 20; streaming makes the wait readable.
 - The API accepts 30 questions a minute from all visitors together (`RATE_LIMIT_PER_MINUTE`). There is no login and no per-visitor limit, so one person can use up the allowance: put a proxy with its own limits and HTTPS in front before exposing it to the internet.
 - Tests cover the API, the public profile, the question gates and the setup flags. The retrieval quality and the model's answers are not measured yet.
 - The Docker images have not been build-tested yet; please report problems.

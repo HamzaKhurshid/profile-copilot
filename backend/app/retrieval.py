@@ -2,14 +2,17 @@
 
 import re
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from app.config import Settings
-from app.embeddings import Embedder
 from app.knowledge.markdown import count_tokens
 from app.linkedin.compare import current_employer, differences, sentence
 from app.knowledge.technologies import find_technology, technologies_in_question
 from app.safety import asks_about_assistant, mentions_excluded
-from app.vectors import VectorStore
+
+if TYPE_CHECKING:  # the hosted version has neither library installed
+    from app.embeddings import Embedder
+    from app.vectors import VectorStore
 
 TYPES = ("profile", "statistics", "repository", "project_discovery", "technology_skills", "career", "contact", "general", "off_topic")
 STAT = re.compile(r"\bhow many\b|\bnumber of\b|\bcount\b|\btotal\b|\bmost (starred|popular)\b|\bstars?\b|\bfollowers?\b|\bfollowing\b|\blanguages? (does|do|is|are)\b|\bmain language|\bmost used language|\bstatistics?\b|\bstats\b", re.I)
@@ -102,6 +105,15 @@ def named_repos(question: str, repo_names: list[str]) -> list[str]:
                 owners.setdefault(token, set()).add(name)
     found = {next(iter(names)) for token, names in owners.items() if token in words and len(names) == 1}
     return sorted(found)
+
+
+LATEST_PROJECT = re.compile(r"\b(latest|newest|most\s+recent|recent|last)\b.{0,30}\b(project|repo(?:sitory)?|app)\b", re.I)
+
+
+def latest_repo(question: str, repos: list[dict]) -> dict | None:
+    """The most recently updated repository, when the question asks for the latest project. Dates come from the data, never from the model."""
+    dated = [r for r in repos if r.get("pushed_at")]
+    return max(dated, key=lambda r: r["pushed_at"]) if dated and LATEST_PROJECT.search(question) else None
 
 
 def classify(question: str, repo_names: list[str], has_linkedin: bool = False) -> tuple[str, bool]:
@@ -258,6 +270,8 @@ def build_facts(query_type: str, question: str, profile: dict) -> str:
     lowered = question.lower()
     links = [f"GitHub: {gh['url']}"] + ([f"LinkedIn: {owner['linkedin']}"] if owner.get("linkedin") else [])
     lines: list[str] = []
+    if newest := latest_repo(question, repos):
+        return f"Latest project (the most recently updated repository): {_repo_facts(newest)}"
     if query_type == "profile":
         lines += [f"Name: {owner.get('name') or name}", *[f"{k}: {v}" for k, v in (("Bio", gh.get("bio")), ("Location", gh.get("location")), ("Company", gh.get("company")), ("Website", gh.get("website"))) if v]]
         lines += links + [f"Followers: {gh['followers']}. Following: {gh['following']}."]
@@ -305,7 +319,7 @@ def build_facts(query_type: str, question: str, profile: dict) -> str:
 
 
 class Retriever:
-    def __init__(self, settings: Settings, embedder: Embedder, store: VectorStore, llm=None):
+    def __init__(self, settings: Settings, embedder: "Embedder", store: "VectorStore", llm=None):
         self.settings, self.embedder, self.store, self.llm = settings, embedder, store, llm
 
     @staticmethod
@@ -366,6 +380,8 @@ class Retriever:
         facts = build_facts(query_type, search_text, profile)
         where = None
         named = named_repos(search_text, repo_names)
+        if not named and (newest := latest_repo(search_text, profile["repositories"])):
+            named = [newest["name"]]
         if len(named) == 1:
             where = {"repo": named[0]}
         if "UNKNOWN_TECHNOLOGY:" in facts:
@@ -405,7 +421,7 @@ class Retriever:
         """The best chunks that fit the token budget, one per distinct text."""
         chosen, used = [], count_tokens(retrieved.facts)
         for hit in retrieved.hits:
-            if hit["score"] < self.settings.min_similarity and not retrieved.keyword_hits:
+            if hit["score"] < self.settings.similarity_cutoff and not retrieved.keyword_hits:
                 continue
             cost = count_tokens(hit["text"])
             if used + cost > self.settings.context_tokens and chosen:

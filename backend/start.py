@@ -35,7 +35,7 @@ VENV = BACKEND / ".venv"
 VENV_PY = VENV / "bin" / "python"
 REQ = BACKEND / "requirements.txt"
 HASH = BACKEND / ".requirements.hash"
-MIN_PYTHON = (3, 11)
+MIN_PYTHON = (3, 12)  # NumPy 2.5 needs it
 
 
 # ---------------------------------------------------------------- environment
@@ -44,7 +44,7 @@ def find_python() -> str:
     """The interpreter used to create the venv: this one if it is new enough, else the newest one installed."""
     if sys.version_info >= MIN_PYTHON:
         return sys.executable
-    for version in ("3.13", "3.12", "3.11"):
+    for version in ("3.13", "3.12"):
         found = shutil.which(f"python{version}") or next((p for p in (f"/opt/homebrew/bin/python{version}", f"/usr/local/bin/python{version}") if os.path.exists(p)), None)
         if found:
             return found
@@ -174,10 +174,17 @@ def prepare(args: argparse.Namespace) -> int:
     elif args.linkedin_pdf is not None and set_linkedin_pdf(args.linkedin_pdf, interactive):
         args.build_only = True  # read the new PDF now
     ensure_venv()
-    ollama_ready(interactive)
+    hosted_models = merged_env().get("AI_PROVIDER", "").strip().lower() == "cloudflare"
+    if not hosted_models:
+        ollama_ready(interactive)
     if first_run or args.build_only or index_is_old() or not (DATA / "profile.json").exists():
         print("\nFetching from GitHub and building the knowledge base...\n")
-        return subprocess.run([str(VENV_PY), "-m", "app.refresh"], cwd=BACKEND, env=merged_env()).returncode
+        code = subprocess.run([str(VENV_PY), "-m", "app.refresh"], cwd=BACKEND, env=merged_env()).returncode
+        if code != 0:
+            return code
+        (DATA / "hosted-index.json").unlink(missing_ok=True)  # made from the old data
+    if hosted_models and not (DATA / "hosted-index.json").exists():
+        return subprocess.run([str(VENV_PY), "-m", "app.export_hosted", "--index-only"], cwd=BACKEND, env=merged_env()).returncode
     return 0
 
 

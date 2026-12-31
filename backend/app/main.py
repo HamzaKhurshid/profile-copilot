@@ -1,6 +1,7 @@
 """The API: chat (plain and streaming), the public profile, and health. GitHub fetching is never reachable
 from here: it only happens through start.py."""
 
+import hmac
 import json
 import logging
 import threading
@@ -15,13 +16,12 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.chat import ChatService, NotReady
-from app.config import get_settings
-from app.embeddings import Embedder
+from app.config import get_settings, is_hosted
 from app.knowledge.store import INDEX_SCHEMA, read_profile
-from app.llm import LLMUnavailable, OllamaLLM
+from app.llm import LLMUnavailable
+from app.providers import build
 from app.public import public_profile
 from app.retrieval import Retriever
-from app.vectors import VectorStore
 
 log = logging.getLogger("app")
 
@@ -51,11 +51,12 @@ def public_sources(sources: list[dict]) -> list[dict]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
-    embedder = Embedder(settings.embedding_model, settings.embedding_batch_size)
-    llm = OllamaLLM(settings)
-    store = VectorStore()
+    embedder, llm, store = build(settings)
     app.state.embedder, app.state.llm, app.state.store = embedder, llm, store
     app.state.chat = ChatService(settings, Retriever(settings, embedder, store, llm), llm)
+    if settings.ai_provider == "cloudflare":  # nothing to load into memory
+        yield
+        return
     threading.Thread(target=lambda: embedder.dimension, daemon=True).start()  # load the embedding model while the server starts
     threading.Thread(target=llm.warm_up, daemon=True).start()  # and the language model, so the first visitor does not wait
     yield
@@ -71,6 +72,19 @@ app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_list, allow
 async def invalid(_: Request, exc: RequestValidationError):
     log.info("Rejected request: %s", "; ".join(f"{'.'.join(map(str, e['loc'][1:]))}: {e['msg']}" for e in exc.errors()))
     return error(422, "invalid_request", "That message could not be read. Keep it between 1 and 2,000 characters.")
+
+
+def refused(request: Request) -> JSONResponse | None:
+    """With CHAT_API_KEY set, only the web page may ask. A hosted copy without a key refuses everyone: its address is
+    public, and open questions there would spend the daily allowance."""
+    key = get_settings().chat_api_key
+    if not key and not is_hosted():
+        return None
+    if key and hmac.compare_digest(request.headers.get("x-api-key", "").encode(), key.encode()):
+        return None
+    if not key:
+        log.error("CHAT_API_KEY is not set, so every question is refused.")
+    return error(403, "forbidden", "Not allowed.")
 
 
 _rate_lock = threading.Lock()
@@ -96,6 +110,8 @@ def too_many(request: Request) -> JSONResponse | None:
 
 @app.post("/api/v1/chat")
 def chat(body: ChatRequest, request: Request):
+    if denied := refused(request):
+        return denied
     if limited := too_many(request):
         return limited
     try:
@@ -108,6 +124,8 @@ def chat(body: ChatRequest, request: Request):
 
 @app.post("/api/v1/chat/stream")
 def chat_stream(body: ChatRequest, request: Request):
+    if denied := refused(request):
+        return denied
     if limited := too_many(request):
         return limited
     service: ChatService = request.app.state.chat
@@ -127,8 +145,10 @@ def chat_stream(body: ChatRequest, request: Request):
 
 
 @app.get("/api/v1/profile")
-def profile():
+def profile(request: Request):
     """Who the assistant is about, for the web page's headings and contact link. Only public fields."""
+    if denied := refused(request):
+        return denied
     return public_profile(read_profile())
 
 

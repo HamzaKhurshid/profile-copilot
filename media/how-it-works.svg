@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 390" role="img" aria-labelledby="t d">
+<title id="t">How a question is answered</title>
+<desc id="d">On your computer: web page, FastAPI, nomic and ChromaDB search, Qwen3 8B through Ollama, streamed answer. Online: web page on Vercel, FastAPI on Vercel, Qwen3 Embedding search, Gemma 4 26B on Cloudflare, streamed answer.</desc>
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+.lane{font-size:17px;font-weight:700}.a{font-size:15px;font-weight:600;fill:#fff;text-anchor:middle}
+.b{font-size:12.5px;fill:#b9b6d3;text-anchor:middle}.note{font-size:13px;fill:#b9b6d3}
+.flow{stroke-dasharray:10 14;animation:flow 1.2s linear infinite}
+.box rect{animation:glow 4s ease-in-out infinite;animation-delay:inherit}
+@keyframes flow{to{stroke-dashoffset:-24}}
+@keyframes glow{0%,30%,100%{stroke-opacity:.45}12%{stroke-opacity:1}}
+@media (prefers-reduced-motion:reduce){.flow,.box rect{animation:none}}
+</style>
+<rect width="1000" height="390" rx="20" fill="#0a0914"/>
+<text x="40" y="44" class="lane" fill="#7df9ff">On your computer (default)</text>
+<line x1="124" y1="100" x2="876" y2="100" stroke="#33304d" stroke-width="2"/>
+<line class="flow" x1="124" y1="100" x2="876" y2="100" stroke="#7df9ff" stroke-width="2.5"/>
+<g class="box" style="animation-delay:0.0s"><rect x="40" y="62" width="168" height="76" rx="14" fill="#15132a" stroke="#7df9ff"/><text x="124" y="95" class="a">Web page</text><text x="124" y="117" class="b">Next.js + React</text></g>
+<g class="box" style="animation-delay:0.8s"><rect x="228" y="62" width="168" height="76" rx="14" fill="#15132a" stroke="#7df9ff"/><text x="312" y="95" class="a">API</text><text x="312" y="117" class="b">FastAPI: checks, facts</text></g>
+<g class="box" style="animation-delay:1.6s"><rect x="416" y="62" width="168" height="76" rx="14" fill="#15132a" stroke="#7df9ff"/><text x="500" y="95" class="a">Search</text><text x="500" y="117" class="b">nomic + ChromaDB</text></g>
+<g class="box" style="animation-delay:2.4s"><rect x="604" y="62" width="168" height="76" rx="14" fill="#15132a" stroke="#7df9ff"/><text x="688" y="95" class="a">Answer</text><text x="688" y="117" class="b">Qwen3 8B, Ollama</text></g>
+<g class="box" style="animation-delay:3.2s"><rect x="792" y="62" width="168" height="76" rx="14" fill="#15132a" stroke="#7df9ff"/><text x="876" y="95" class="a">Visitor</text><text x="876" y="117" class="b">streamed reply</text></g>
+<text x="40" y="166" class="note">Everything runs locally: no AI service, no key, no fee.</text>
+<text x="40" y="228" class="lane" fill="#ff8bd1">Online (free hosting)</text>
+<line x1="124" y1="284" x2="876" y2="284" stroke="#33304d" stroke-width="2"/>
+<line class="flow" x1="124" y1="284" x2="876" y2="284" stroke="#ff8bd1" stroke-width="2.5"/>
+<g class="box" style="animation-delay:0.0s"><rect x="40" y="246" width="168" height="76" rx="14" fill="#15132a" stroke="#ff8bd1"/><text x="124" y="279" class="a">Web page</text><text x="124" y="301" class="b">Next.js on Vercel</text></g>
+<g class="box" style="animation-delay:0.8s"><rect x="228" y="246" width="168" height="76" rx="14" fill="#15132a" stroke="#ff8bd1"/><text x="312" y="279" class="a">API</text><text x="312" y="301" class="b">FastAPI on Vercel</text></g>
+<g class="box" style="animation-delay:1.6s"><rect x="416" y="246" width="168" height="76" rx="14" fill="#15132a" stroke="#ff8bd1"/><text x="500" y="279" class="a">Search</text><text x="500" y="301" class="b">Qwen3 Embedding</text></g>
+<g class="box" style="animation-delay:2.4s"><rect x="604" y="246" width="168" height="76" rx="14" fill="#15132a" stroke="#ff8bd1"/><text x="688" y="279" class="a">Answer</text><text x="688" y="301" class="b">Gemma 4 26B</text></g>
+<g class="box" style="animation-delay:3.2s"><rect x="792" y="246" width="168" height="76" rx="14" fill="#15132a" stroke="#ff8bd1"/><text x="876" y="279" class="a">Visitor</text><text x="876" y="301" class="b">streamed reply</text></g>
+<text x="40" y="350" class="note">Both models run on Cloudflare Workers AI. The search index is one file held in memory.</text>
+</svg>

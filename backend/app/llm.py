@@ -12,6 +12,10 @@ class LLMUnavailable(Exception):
     pass
 
 
+class AllowanceUsed(LLMUnavailable):
+    """The hosted model's free daily allowance is used up: asking again today will not help."""
+
+
 class OllamaLLM:
     def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None):
         self.settings = settings

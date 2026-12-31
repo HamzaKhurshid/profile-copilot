@@ -1,5 +1,7 @@
 // Streams the answer from the Python API to the browser as it is written (Server-Sent Events).
-const API_URL = process.env.CHAT_API_URL ?? "http://127.0.0.1:8000";
+import { API_URL, apiHeaders } from "@/lib/api";
+
+export const maxDuration = 60; // seconds a hosted answer may take
 const MAX_BODY_CHARS = 40_000;
 
 function sse(event: string, data: unknown) {
@@ -15,7 +17,7 @@ export async function POST(request: Request) {
   try {
     const reply = await fetch(`${API_URL}/api/v1/chat/stream`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: apiHeaders({ "Content-Type": "application/json" }),
       body,
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(180_000)]),
     });

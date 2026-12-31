@@ -3,6 +3,7 @@
 import json
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -11,6 +12,7 @@ DATA = ROOT / "data"
 SETTINGS_FILE = DATA / "settings.json"  # the first-run answers
 PROFILE_FILE = DATA / "profile.json"  # everything fetched from GitHub; only the backend reads it
 CHROMA_DIR = DATA / "chroma"
+HOSTED_INDEX_FILE = DATA / "hosted-index.json"  # the search index of the hosted version; see app/export_hosted.py
 PRONOUNS = {"he": "he/him", "she": "she/her", "they": "they/them"}
 
 
@@ -21,6 +23,15 @@ class Settings(BaseSettings):
     github_api_url: str = "https://api.github.com"
     max_repositories: int = 200
     max_readme_bytes: int = 300_000
+
+    # "ollama": everything on this computer. "cloudflare": answers and search come from Cloudflare Workers AI (hosted version).
+    ai_provider: Literal["ollama", "cloudflare"] = "ollama"
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""
+    cloudflare_model: str = "@cf/google/gemma-4-26b-a4b-it"
+    cloudflare_embedding_model: str = "@cf/qwen/qwen3-embedding-0.6b"
+    cloudflare_timeout: float = 45.0
+    cloudflare_min_similarity: float = 0.35
 
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "qwen3:8b"
@@ -47,6 +58,7 @@ class Settings(BaseSettings):
     exclude_repositories: str = "profile-copilot"
     show_private_contact: bool = False  # set only to override the setup answer; see private_contact_allowed()
     rate_limit_per_minute: int = 30  # questions accepted per minute, all visitors together; 0 = no limit
+    chat_api_key: str = ""  # when set, only callers that send it (the web page) may use the API; always needed when hosted
     enable_docs: bool = False  # /docs and /openapi.json describe the whole API: off unless asked for (ENABLE_DOCS=true)
 
     app_host: str = "127.0.0.1"
@@ -56,6 +68,11 @@ class Settings(BaseSettings):
     @property
     def excluded_repositories(self) -> frozenset[str]:
         return frozenset(n.strip().lower() for n in self.exclude_repositories.split(",") if n.strip())
+
+    @property
+    def similarity_cutoff(self) -> float:
+        """Each search model scores on its own scale, so each has its own cutoff."""
+        return self.cloudflare_min_similarity if self.ai_provider == "cloudflare" else self.min_similarity
 
     @property
     def cors_list(self) -> list[str]:
@@ -73,6 +90,11 @@ def load_owner() -> dict | None:
         return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def is_hosted() -> bool:
+    """True in the folder made by app/export_hosted.py, which marks its settings.json."""
+    return bool((load_owner() or {}).get("hosted"))
 
 
 def private_contact_allowed(settings: Settings) -> bool:

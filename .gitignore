@@ -13,6 +13,10 @@ __pycache__/
 backend/data/
 backend/.requirements.hash
 
+# Folders made for hosting: they contain the profile data
+deploy/
+.vercel/
+
 # Node
 node_modules/
 .next/
