@@ -68,7 +68,7 @@ No account, key or `.env` file is needed. If your default `python3` is older, `s
 | `This project needs Python 3.12` | install it (see the table above) and start again |
 | `The web page needs ... Node.js` | install Node.js 20.9 or newer and start again |
 | `address already in use` | the app is already running, or another program uses port 3000 or 8000: stop it first. The API's port can be changed with `APP_PORT` in `backend/.env` |
-| `GitHub rate limit reached` | without a token GitHub allows 60 requests an hour, enough for about 25 repositories. Wait for the time shown, or add `GITHUB_TOKEN=...` to `backend/.env`, then run **`python3 start.py --build-only`** to fetch the rest. A plain `start.py` does not continue an interrupted setup |
+| `GitHub rate limit reached` | without a token GitHub allows 60 requests an hour, enough for about 25 repositories. Wait for the time shown, or add `GITHUB_TOKEN=...` to `backend/.env`, then run `python3 start.py` again: it continues where it stopped |
 | Your newest project is missing | the data is a snapshot: refresh it with `python3 start.py --build-only` |
 | The first answer is slow | the model is loading into memory; later answers are faster |
 
@@ -113,6 +113,19 @@ every question, online  checks → exact facts + in-memory search → Gemma 4 26
 | Search index | ChromaDB | one JSON file, loaded into memory |
 | Runs on | your computer | Vercel, as two projects |
 | Your computer must stay on | yes | no |
+
+### 🤔 Why two different models?
+
+It is a deliberate choice: each version uses the model that fits the place it runs.
+
+- **💻 Local: Qwen3 8B, because it has to fit on a personal computer.** It is a download of about 5 GB and needs no account, no key and no payment. There is no daily limit, and questions and answers stay on your computer. Anyone who clones this project can run it.
+- **🌍 Online: Gemma 4 26B, because a visitor's question must not depend on somebody's computer being on.** Vercel does not run language models, so Cloudflare Workers AI does, within its free allowance. The model no longer has to fit on a personal computer, so it can be a larger one.
+
+**Why not the same model in both?** Gemma 4 26B is too large for many personal computers, and hosting Qwen3 8B ourselves would need a server that is always on, which usually costs money. Using Cloudflare for both would make an account, a key, an internet connection and a daily limit necessary just to try the project.
+
+Only the models, the search index and the place they run differ. The profile data, safety checks and answering rules are the same code, so both give the same kind of answer, though the wording can vary.
+
+**Want the online models on your computer too?** Add your Cloudflare account ID and token to `backend/.env`, set `AI_PROVIDER=cloudflare` there and restart. Questions then go to Cloudflare and count towards its daily allowance.
 
 ---
 

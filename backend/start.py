@@ -165,6 +165,15 @@ def index_is_old() -> bool:
         return False
 
 
+def unfinished_repositories() -> int | None:
+    """How many repositories an interrupted fetch saved (GitHub's hourly limit, for example); None when the data is complete."""
+    try:
+        profile = json.loads((DATA / "profile.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return len(profile.get("repositories", [])) if profile.get("partial") else None
+
+
 def prepare(args: argparse.Namespace) -> int:
     """Everything except serving: the owner's answers, the venv, Ollama, and the fetched data."""
     interactive = is_interactive(args.yes)
@@ -177,11 +186,15 @@ def prepare(args: argparse.Namespace) -> int:
     hosted_models = merged_env().get("AI_PROVIDER", "").strip().lower() == "cloudflare"
     if not hosted_models:
         ollama_ready(interactive)
-    if first_run or args.build_only or index_is_old() or not (DATA / "profile.json").exists():
-        print("\nFetching from GitHub and building the knowledge base...\n")
+    unfinished = unfinished_repositories() is not None
+    if first_run or args.build_only or unfinished or index_is_old() or not (DATA / "profile.json").exists():
+        print("\nThe last fetch from GitHub did not finish: continuing it...\n" if unfinished else "\nFetching from GitHub and building the knowledge base...\n")
         code = subprocess.run([str(VENV_PY), "-m", "app.refresh"], cwd=BACKEND, env=merged_env()).returncode
         if code != 0:
-            return code
+            saved = unfinished_repositories()
+            if not unfinished or args.build_only or not saved:
+                return code
+            print(f"\nCould not finish yet, so starting with the {saved} {'repository' if saved == 1 else 'repositories'} fetched so far. The next start continues.")
         (DATA / "hosted-index.json").unlink(missing_ok=True)  # made from the old data
     if hosted_models and not (DATA / "hosted-index.json").exists():
         return subprocess.run([str(VENV_PY), "-m", "app.export_hosted", "--index-only"], cwd=BACKEND, env=merged_env()).returncode

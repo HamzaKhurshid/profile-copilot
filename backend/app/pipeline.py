@@ -133,11 +133,12 @@ class Refresher:
         repos = [r for r in repos if r.name.lower() not in excluded]  # this project itself, by default: it must know nothing about itself
         self.say(f"{len(repos)} own repositories ({skipped} forks/archived skipped).")
         old_entries = {r["id"]: r for r in previous.get("repositories", [])}
+        indexed = self.store.repo_ids()  # an interrupted rebuild leaves entries whose text is not in the index
 
         entries = []
         for position, repo in enumerate(repos, start=1):
             old = old_entries.get(repo.id)
-            if not force and not self._changed(old, repo):
+            if not force and repo.id in indexed and not self._changed(old, repo):
                 entries.append(old)
                 self.stats["repositories_unchanged"] += 1
                 continue
